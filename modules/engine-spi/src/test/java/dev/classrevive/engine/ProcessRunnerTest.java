@@ -40,6 +40,11 @@ class ProcessRunnerTest {
         assertEquals(EngineResult.DiagnosticCode.DEADLINE_EXCEEDED, result.diagnosticCode());
         assertTrue(Duration.ofNanos(System.nanoTime() - start).toSeconds() < 10);
     }
+    @Test void aTimedOutWorkerStillCountsTheSourcesItWrote() {
+        var result = new ProcessRunner().run(engine("partial"), directory, directory.resolve("out"), Duration.ofSeconds(3));
+        assertEquals(EngineResult.Status.TIMED_OUT, result.status());
+        assertEquals(1, result.sourceFiles(), "Procyon writes class by class: what it wrote before its deadline is reported");
+    }
     @Test void drainsLargeLogsWithoutDeadlockingOrRetainingEverything() throws Exception {
         var result = new ProcessRunner().run(engine("noisy"), directory, directory.resolve("out"), Duration.ofSeconds(10));
         assertEquals(EngineResult.Status.OUTPUT_PRODUCED, result.status());
@@ -105,6 +110,7 @@ class ProcessRunnerTest {
             switch (args[0]) {
                 case "fail" -> System.exit(7);
                 case "sleep" -> Thread.sleep(60_000);
+                case "partial" -> { Files.writeString(Path.of(args[1], "Done.java"), "class Done {}"); Thread.sleep(60_000); }
                 case "oversize" -> {
                     try (var file = new java.io.RandomAccessFile(Path.of(args[1], "huge.txt").toFile(), "rw")) {
                         file.setLength(129L * 1024 * 1024);
