@@ -31,11 +31,14 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up JDK 21
+      # The build runs on JDK 21, the last one listed; JDK 25 is there for the tests that verify newer class files.
+      - name: Set up JDK 21 (and 25)
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
-          java-version: '21'
+          java-version: |
+            25
+            21
 
       # Validates gradle/wrapper/gradle-wrapper.jar against the published checksums before any Gradle run.
       - name: Set up Gradle
@@ -45,6 +48,8 @@ jobs:
           cache-provider: basic
 
       - name: Test and build the distribution
+        env:
+          CLASSREVIVE_REQUIRE_NEWER_JDK: 'true'
         run: ./gradlew --no-daemon test :cli:installDist :cli:distZip
 
       # Reads classes ClassRevive itself built; nothing is loaded or run.

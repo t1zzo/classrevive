@@ -23,7 +23,7 @@ ClassRevive esegue quattro decompilatori Java noti (CFR, Vineflower, Procyon e J
 - Non dimostra che il programma recuperato si comporti come l'originale. Il comportamento viene sempre riportato come `NOT_VERIFIED`.
 - Non può recuperare ciò che la compilazione ha scartato: commenti, formattazione e spesso i nomi delle variabili locali.
 - Non recupera i nomi originali rimossi da un offuscatore. Puoi fornire il file di mappatura dell'offuscatore (ProGuard, R8, yGuard) oppure chiedere nomi dedotti (`--infer-names`), contrassegnati come ipotesi insieme alle relative prove.
-- La ricompilazione avviene con il JDK 21, quindi i file di classe compilati per Java 22 o versioni successive vengono letti ed elencati, ma non verificati.
+- Ricompilare file di classe creati per Java 22 o versioni successive richiede un JDK di quella versione installato accanto al JDK 21 ([come viene trovato](docs/getting-started.md#java-22-and-newer)). Senza, vengono decompilati ma non verificati.
 - Non è un antivirus né una sandbox. Le sue JVM ausiliarie isolano i guasti, non il codice ostile.
 - Non decompila il codice nativo in Java. Le librerie native incluse possono essere esaminate in modo preliminare, facoltativamente con un Ghidra installato da te.
 

@@ -167,6 +167,9 @@ class CompilerVerifierTest {
         assertEquals(2, result.matchedSymbols());
         assertEquals(3, result.expectedSymbols());
     }
+    /** These describe a machine without a newer JDK, whatever this one has installed (CompilerJdkTest covers the other). */
+    @org.junit.jupiter.api.BeforeEach void noNewerJdk() { System.setProperty(CompilerJdk.PROPERTY, "none"); }
+    @org.junit.jupiter.api.AfterEach void anyJdkAgain() { System.clearProperty(CompilerJdk.PROPERTY); }
     @Test void doesNotPretendToSupportNewerRelease() throws Exception {
         var src = Files.createDirectory(dir.resolve("src")); Files.writeString(src.resolve("Sample.java"), "class Sample {}");
         var future = new ClassInfo("Sample", "java/lang/Object", 67, 0, 1, List.of(), List.of(), List.of());
@@ -180,6 +183,7 @@ class CompilerVerifierTest {
         assertEquals(VerificationResult.Status.UNSUPPORTED_RELEASE, result.status());
         assertFalse(result.complete());
         assertFalse(Files.exists(dir.resolve("verify")));
+        assertTrue(result.detail().contains("need the javac of JDK 25 or newer") && result.detail().contains("CLASSREVIVE_JDK"), result.detail());
     }
     @Test void verifiesJava5To7ClassFilesWithRelease8() throws Exception {
         // Phase 2AZ: javac 21 cannot target 5..7, but their decompiled source is valid Java 8, so it is checked with --release 8.
