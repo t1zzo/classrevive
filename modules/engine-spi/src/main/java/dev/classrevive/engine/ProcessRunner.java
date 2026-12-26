@@ -96,12 +96,14 @@ public final class ProcessRunner {
                 // While the worker runs it may delete its own state (JADX removes .jadx-state/tmp on close), so only
                 // the walk after exit treats a vanished entry as a failure.
                 long[] usage = usage(output, deadline, suffix, !finished);
+                // What a worker stopped at its deadline had written is still counted (Procyon writes class by class).
+                sources = usage[2];
                 if (usage[0] > 128L * 1024 * 1024 || usage[1] > 20_000) {
                     status = OUTPUT_LIMIT; diagnosticCode = EngineResult.DiagnosticCode.OUTPUT_BUDGET_EXCEEDED;
                     message = "Worker exceeded output budget"; break;
                 }
                 if (finished) {
-                    exit = process.exitValue(); sources = usage[2];
+                    exit = process.exitValue();
                     status = exit != 0 ? FAILED : sources == 0 ? NO_SOURCES : OUTPUT_PRODUCED;
                     diagnosticCode = exit != 0 ? EngineResult.DiagnosticCode.ENGINE_EXIT_NONZERO
                         : sources == 0 ? EngineResult.DiagnosticCode.NO_SOURCE_FILES : EngineResult.DiagnosticCode.NONE;
