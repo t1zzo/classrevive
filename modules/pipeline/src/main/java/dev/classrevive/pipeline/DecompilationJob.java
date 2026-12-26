@@ -287,7 +287,8 @@ public final class DecompilationJob {
         // Phase 2CE: any other input is identified from its bytes; a class file or a jar found in it (an executable's overlay,
         // a renamed zip) is taken as data, and anything else fails with what the input is (InputIdentifier.NoJavaException).
         InputIdentifier.Resolved resolved = null;
-        if (!jar && !filename.endsWith(".class")) {
+        // Phase 2DY: so is a Spring Boot jar or a war named .jar, whose classes are taken from their folder.
+        if (!InputIdentifier.direct(input)) {
             resolved = InputIdentifier.resolve(input, timeout);
             jar = resolved.jar();
         }

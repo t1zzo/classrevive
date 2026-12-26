@@ -16,7 +16,9 @@ import java.util.*;
  * validating the zip's end record, central directory and local headers, never by a bare {@code PK} sequence. Nothing is
  * run, mapped, unpacked or decrypted: protectors and encrypted sections are reported with their evidence and left alone.
  * Phase 2CW adds Android: an APK (root {@code classes*.dex}) or a dex file is converted to class files by dex2jar in a
- * worker ({@link DexConversion}) and taken as a jar; an app bundle or a set of split APKs is named, not converted.
+ * worker ({@link DexConversion}) and taken as a jar. Phase 2DZ: so are an app bundle's and a set of split APKs' dex files
+ * ({@link AndroidBundle}). Phase 2DY: a Spring Boot jar, a war or a jmod is taken as a jar of its class folder, with its
+ * bundled libraries on the classpath ({@link AppLayout}).
  * Phase 2DB: a zip of jars (a launcher's payload, a distribution) is a {@link Verdict#JAVA_BUNDLE}: its nested jars are read
  * in memory ({@link JavaBundle}), one is decompiled and the others go on the classpath.
  */
@@ -28,7 +30,7 @@ public final class InputIdentifier {
         JAVA_CLASS,
         /** a zip whose classes sit at the jar layout (whatever its file name) */
         JAVA_ARCHIVE,
-        /** a war, jmod or Spring Boot jar: classes under WEB-INF/classes, classes/ or BOOT-INF/classes */
+        /** a war, jmod or Spring Boot jar: classes under WEB-INF/classes, classes/ or BOOT-INF/classes, taken from there (Phase 2DY) */
         JAVA_ARCHIVE_OTHER_LAYOUT,
         /** a valid zip without class entries */
         ARCHIVE_WITHOUT_CLASSES,
@@ -40,7 +42,7 @@ public final class InputIdentifier {
         ANDROID_PACKAGE,
         /** Phase 2CW: a single Dalvik executable (.dex), converted to class files */
         DEX_FILE,
-        /** Phase 2CW: an Android App Bundle (.aab) or a set of split APKs (.apks, .xapk): named, not converted */
+        /** Phase 2DZ: an Android App Bundle (.aab) or a set of split APKs (.apks, .xapk, .apkm), converted to class files */
         ANDROID_BUNDLE,
         /** a Java launcher whose jar is not inside it */
         EXTERNAL_JAR_LAUNCHER,
@@ -84,10 +86,12 @@ public final class InputIdentifier {
          */
         public boolean javaAvailable() {
             return verdict == Verdict.JAVA_CLASS || verdict == Verdict.JAVA_ARCHIVE || verdict == Verdict.EMBEDDED_JAR
-                || verdict == Verdict.JAVA_BUNDLE || dalvik();
+                || verdict == Verdict.JAVA_BUNDLE || verdict == Verdict.JAVA_ARCHIVE_OTHER_LAYOUT || dalvik();
         }
-        /** Phase 2CW: an APK or a dex file, whose classes come from a dex2jar conversion. */
-        public boolean dalvik() { return verdict == Verdict.ANDROID_PACKAGE || verdict == Verdict.DEX_FILE; }
+        /** Phase 2CW: an APK or a dex file, or (Phase 2DZ) a bundle or set of them, whose classes come from a dex2jar conversion. */
+        public boolean dalvik() {
+            return verdict == Verdict.ANDROID_PACKAGE || verdict == Verdict.DEX_FILE || verdict == Verdict.ANDROID_BUNDLE;
+        }
         public String text() {
             var out = new StringBuilder("Input identification (Phase 2CE, static: nothing was run, unpacked or decrypted)\n");
             out.append("File: ").append(NativeBinary.clean(fileName)).append(" (").append(size).append(" bytes)\n");
@@ -124,19 +128,23 @@ public final class InputIdentifier {
      * classes (name to bytes, most classes first), for the verifier, and {@code leftOff} the nested jars with classes left off it
      * because they repeat a class of {@code entry} or of a jar already on it (the verifier refuses a class defined twice; a
      * variant of the main jar under other mappings is the usual case) or would pass the dependency byte budget; otherwise null and empty.
+     * Phase 2DY: {@code layout} is what a {@link Verdict#JAVA_ARCHIVE_OTHER_LAYOUT} gave (its merged libraries are the
+     * {@code classpath}); Phase 2DZ: {@code android} where a {@link Verdict#ANDROID_BUNDLE}'s dex files came from; null otherwise.
      */
     public record Resolved(Identification identification, byte[] bytes, boolean jar, DexConversion.Result conversion, byte[] dalvik,
-                           String entry, Map<String,byte[]> classpath, List<String> leftOff) {
+                           String entry, Map<String,byte[]> classpath, List<String> leftOff, AppLayout.Contents layout, AndroidBundle.Contents android) {
         public Resolved {
             classpath = Collections.unmodifiableMap(new LinkedHashMap<>(classpath));
             leftOff = List.copyOf(leftOff);
         }
         public Resolved(Identification identification, byte[] bytes, boolean jar, DexConversion.Result conversion, byte[] dalvik) {
-            this(identification, bytes, jar, conversion, dalvik, null, Map.of(), List.of());
+            this(identification, bytes, jar, conversion, dalvik, null, Map.of(), List.of(), null, null);
         }
         public Resolved(Identification identification, byte[] bytes, boolean jar) { this(identification, bytes, jar, null, null); }
         /** Phase 2DB: the same, with only the nested jars actually given to the verifier. */
-        public Resolved withClasspath(Map<String,byte[]> used) { return new Resolved(identification, bytes, jar, conversion, dalvik, entry, used, leftOff); }
+        public Resolved withClasspath(Map<String,byte[]> used) {
+            return new Resolved(identification, bytes, jar, conversion, dalvik, entry, used, leftOff, layout, android);
+        }
     }
 
     /** Thrown by {@link #resolve} when the input holds no Java the pipeline can take; the message is one line. */
@@ -160,6 +168,25 @@ public final class InputIdentifier {
     static final int MAX_ARCHIVES = 16, MAX_CLASS_SIGNATURES = 100_000;
     /** Phase 2CW: the dex2jar run of {@link #resolve(Path)} when the caller gives no time limit. */
     static final Duration CONVERSION_TIMEOUT = Duration.ofMinutes(10);
+
+    /**
+     * Phase 2DY: whether a job takes the file as it is: a {@code .class}, or a {@code .jar} whose classes are at its root. Any
+     * other file is identified from its bytes, and so is a {@code .jar} that keeps its classes in {@code BOOT-INF/classes} (Spring
+     * Boot) or {@code WEB-INF/classes}: engines and javac need them at the root. A jar that cannot be opened is taken as it is, so
+     * the job reports what is wrong with it.
+     */
+    public static boolean direct(Path input) {
+        String name = input.getFileName() == null ? "" : input.getFileName().toString().toLowerCase(Locale.ROOT);
+        if (name.endsWith(".class")) return true;
+        if (!name.endsWith(".jar")) return false;
+        if (!Files.isRegularFile(input, LinkOption.NOFOLLOW_LINKS)) return true;
+        try (var zip = new java.util.zip.ZipFile(input.toFile())) {
+            return zip.stream().noneMatch(entry -> entry.getName().endsWith(".class")
+                && (entry.getName().startsWith("BOOT-INF/classes/") || entry.getName().startsWith("WEB-INF/classes/")));
+        } catch (IOException | RuntimeException unreadable) {
+            return true;
+        }
+    }
 
     /** Reads the file (bounded by the intake byte limit) and identifies it. */
     public static Identification identify(Path path) throws IOException {
@@ -261,9 +288,8 @@ public final class InputIdentifier {
             explanation = "A jar-layout zip archive (" + selected.classEntries() + " classes): decompiled as a jar.";
         } else if (!native_.known() && otherLayout != null && otherLayout.offset() <= 4) {
             verdict = Verdict.JAVA_ARCHIVE_OTHER_LAYOUT;
-            explanation = "Java classes in a " + otherLayout.layout() + " layout: extract that folder (for example "
-                + switch (otherLayout.layout()) { case "war" -> "WEB-INF/classes"; case "spring-boot" -> "BOOT-INF/classes"; default -> "classes/"; }
-                + ") into a jar, or the nested jars, and pass that jar.";
+            selected = otherLayout;
+            explanation = "Java classes in a " + otherLayout.layout() + " layout: " + layoutExplanation(otherLayout);
         } else if (!native_.known() && !archives.isEmpty() && archives.getFirst().offset() <= 4 && archives.getFirst().layout().equals("android")) {
             verdict = Verdict.ANDROID_PACKAGE;
             explanation = "An Android package: its Dalvik bytecode (" + archives.getFirst().android().dex() + " dex file(s)) is converted to class "
@@ -271,8 +297,10 @@ public final class InputIdentifier {
                 + "that conversion, not against the dex itself; android.* framework classes are not in the APK and get inferred stubs.";
         } else if (!native_.known() && !archives.isEmpty() && archives.getFirst().offset() <= 4 && archives.getFirst().layout().equals("android-bundle")) {
             verdict = Verdict.ANDROID_BUNDLE;
-            explanation = "An Android App Bundle (.aab) or a set of split APKs (.apks, .xapk): ClassRevive takes one APK or dex file. "
-                + "Extract the base APK (base.apk) from the set, or build an APK from the bundle with bundletool, and pass that.";
+            explanation = "An Android App Bundle (.aab) or a set of split APKs (.apks, .xapk, .apkm): the dex files of its "
+                + (archives.getFirst().android().bundleDex() > 0 ? "base and feature modules" : "base APK and of the splits that have code")
+                + " are converted to class files together by " + DexConversion.TOOL + " " + DexConversion.VERSION + ", then decompiled as a jar. "
+                + "Results are measured against that conversion, not against the dex itself.";
         } else if (pe != null && pe.clr()) {
             verdict = Verdict.DOTNET;
             explanation = "A .NET assembly (CLR header): managed .NET code, not Java bytecode. Use a .NET decompiler (ILSpy, dnSpy); ClassRevive does not apply.";
@@ -301,8 +329,8 @@ public final class InputIdentifier {
                 + "it, then pass the .jar you find.";
         } else if (otherLayout != null) {
             verdict = Verdict.JAVA_ARCHIVE_OTHER_LAYOUT;
-            explanation = "A " + otherLayout.layout() + "-layout archive is embedded " + otherLayout.location()
-                + ": extract its classes folder into a jar and pass that jar.";
+            selected = otherLayout;
+            explanation = "A " + otherLayout.layout() + "-layout archive is embedded " + otherLayout.location() + ": " + layoutExplanation(otherLayout);
         } else if (!archives.isEmpty() && !native_.known() && archives.getFirst().offset() <= 4) {
             verdict = Verdict.ARCHIVE_WITHOUT_CLASSES;
             Archive first = archives.getFirst();
@@ -327,7 +355,23 @@ public final class InputIdentifier {
             protection(b, native_, pe, strings, signals, details, verdict == Verdict.EMBEDDED_JAR || verdict == Verdict.JAVA_BUNDLE);
         if (wrapper != null) signals.add("Java wrapper marker: " + wrapper);
         if (verdict == Verdict.ANDROID_PACKAGE) describeAndroid(b, archives.getFirst(), facts, signals, details);
+        // Phase 2DZ: a split set's manifest is its base APK's (an app bundle's is protobuf, not binary XML: it is not decoded).
+        if (verdict == Verdict.ANDROID_BUNDLE && archives.getFirst().android().nestedApks() > 0) {
+            try {
+                var contents = AndroidBundle.read(b, archives.getFirst());
+                if (contents.base() != null) {
+                    facts.add("base APK: " + NativeBinary.clean(contents.baseName()));
+                    for (var apk : archives(contents.base(), -1)) if (apk.offset() == 0) describeAndroid(contents.base(), apk, facts, signals, details);
+                }
+            } catch (IOException unreadable) { signals.add("the nested APKs could not be read: " + NativeBinary.clean(String.valueOf(unreadable.getMessage()))); }
+        }
         return new Identification(fileName, b.length, sha, format, verdict, explanation, facts, signals, archives, selected, wrapper, details);
+    }
+
+    private static String layoutExplanation(Archive archive) {
+        return "decompile and diagnose take the classes and resources of " + AppLayout.root(archive.layout()) + " as a jar"
+            + (archive.nestedJars() > 0 ? ", and decompile gives the bundled libraries to the verifier as its class path" : "")
+            + ". Everything is read as data; nothing is run.";
     }
 
     /** For a job: the class or jar bytes of an input that is not named .class or .jar, or {@link NoJavaException}. */
@@ -346,6 +390,11 @@ public final class InputIdentifier {
      * input, or one that is not a nested jar with classes, is an {@link IllegalArgumentException}.
      */
     public static Resolved resolve(Path input, Duration timeout, String entry) throws IOException {
+        return resolve(input, timeout, entry, List.of());
+    }
+
+    /** As above; {@code given}: the caller's own class path JARs, whose classes a bundled library must not define again (Phase 2DY). */
+    public static Resolved resolve(Path input, Duration timeout, String entry, List<Path> given) throws IOException {
         byte[] bytes = read(input);
         Path name = input.getFileName();
         var identification = identify(bytes, name == null ? "" : name.toString(), input.toAbsolutePath().normalize().getParent());
@@ -354,9 +403,46 @@ public final class InputIdentifier {
             throw new IllegalArgumentException("--entry applies only to a bundle of jars (JAVA_BUNDLE); this input is " + identification.verdict());
         if (identification.verdict() == Verdict.JAVA_BUNDLE) return bundle(bytes, identification, entry);
         if (identification.verdict() == Verdict.JAVA_CLASS) return new Resolved(identification, bytes, false);
+        if (identification.verdict() == Verdict.ANDROID_BUNDLE) return convertBundle(bytes, identification, timeout);
         if (identification.dalvik()) return convert(input, identification, timeout);
         Archive archive = identification.selected();
+        if (identification.verdict() == Verdict.JAVA_ARCHIVE_OTHER_LAYOUT) {
+            var layout = AppLayout.read(bytes, archive, classNames(given));
+            return new Resolved(identification, layout.jar(), true, null, null, null, layout.libraries(), layout.leftOff(), layout, null);
+        }
         return new Resolved(identification, Arrays.copyOfRange(bytes, (int) archive.offset(), (int) (archive.offset() + archive.length())), true);
+    }
+
+    /** The class entries of the jars, for {@link AppLayout}; an unreadable jar is reported later, by the verifier. */
+    private static Set<String> classNames(List<Path> jars) {
+        var names = new HashSet<String>();
+        for (Path jar : jars) {
+            try (var zip = new java.util.zip.ZipFile(jar.toFile())) {
+                zip.stream().map(java.util.zip.ZipEntry::getName).filter(name -> name.endsWith(".class")).forEach(names::add);
+            } catch (IOException unreadable) {
+                // The verifier says what is wrong with it.
+            }
+        }
+        return names;
+    }
+
+    /** Phase 2DZ: the bundle's dex files, gathered into one archive, go through the same conversion as an APK's. */
+    private static Resolved convertBundle(byte[] bytes, Identification identification, Duration timeout) throws IOException {
+        var contents = AndroidBundle.read(bytes, identification.archives().getFirst());
+        if (contents.dex() == null) throw new IOException("No dex file could be read from the Android bundle"
+            + (contents.problems().isEmpty() ? " (its APKs hold no code)" : ": " + String.join("; ", contents.problems().stream().limit(5).toList())));
+        Path work = Files.createTempDirectory("classrevive-bundle-dex");
+        try {
+            Path gathered = Files.write(work.resolve("bundle.apk"), contents.dex(), StandardOpenOption.CREATE_NEW);
+            var converted = convert(gathered, identification, timeout);
+            return new Resolved(identification, converted.bytes(), true, converted.conversion(), converted.dalvik(), null, Map.of(), List.of(), null, contents);
+        } finally {
+            try (var walk = Files.walk(work)) {
+                for (Path path : walk.sorted(Comparator.reverseOrder()).toList()) Files.deleteIfExists(path);
+            } catch (IOException | UncheckedIOException ignored) {
+                // A leftover temporary folder holds only a copy of the bundle's dex files.
+            }
+        }
     }
 
     /** Phase 2DB: the chosen nested jar of a bundle, and the other nested jars with classes as its classpath. */
@@ -380,7 +466,7 @@ public final class InputIdentifier {
             budget -= jar.bytes().length;
             classpath.put(jar.name(), jar.bytes());
         }
-        return new Resolved(identification, main.bytes(), true, null, null, main.name(), classpath, leftOff);
+        return new Resolved(identification, main.bytes(), true, null, null, main.name(), classpath, leftOff, null, null);
     }
 
     /**
@@ -426,6 +512,10 @@ public final class InputIdentifier {
             extracted.put("entry", resolved.entry()); extracted.put("classpath", List.copyOf(resolved.classpath().keySet()));
             extracted.put("left_off_classpath", resolved.leftOff());
             extracted.put("selection_rule", JavaBundle.RULE);
+        }
+        if (resolved.layout() != null) extracted.put("application", AppLayout.json(resolved.layout()));
+        if (resolved.android() != null) {
+            extracted.put("dex_sources", resolved.android().sources()); extracted.put("not_read", resolved.android().problems());
         }
         json.put("extracted", extracted);
         if (resolved.dalvik() != null) Files.write(directory.resolve(DALVIK), resolved.dalvik(), StandardOpenOption.CREATE_NEW);
@@ -481,6 +571,10 @@ public final class InputIdentifier {
             + (origin.get("extracted") instanceof Map<?,?> extracted && extracted.get("entry") != null && selected instanceof Map<?,?> archive
                 ? "; nested jar " + extracted.get("entry") + " taken from the bundle at offset " + archive.get("offset") + " ("
                     + archive.get("location") + "), " + ((List<?>) extracted.get("classpath")).size() + " other nested jar(s) on the classpath"
+                : origin.get("extracted") instanceof Map<?,?> taken && taken.get("application") instanceof Map<?,?> application
+                ? "; " + application.get("classes") + " application classes taken from " + application.get("class_folder") + ", "
+                    + ((List<?>) application.get("libraries_merged")).size() + " bundled librar"
+                    + (((List<?>) application.get("libraries_merged")).size() == 1 ? "y" : "ies") + " on the classpath"
                 : selected instanceof Map<?,?> archive ? "; jar extracted from offset " + archive.get("offset") + ", " + archive.get("length")
                 + " bytes, " + archive.get("location") : "")
             + (origin.get("wrapper") == null ? "" : "; wrapper: " + origin.get("wrapper"))
@@ -545,9 +639,13 @@ public final class InputIdentifier {
             return "Converted: Dalvik bytecode (" + conversion.dexFiles().size() + " dex file(s)) to input.jar by " + DexConversion.TOOL + " "
                 + DexConversion.VERSION + " (" + resolved.bytes().length + " bytes, SHA-256 " + sha256(resolved.bytes()) + "): "
                 + conversion.classes() + " classes, " + conversion.failedMethodCount() + " untranslated method(s), "
-                + conversion.duplicateCount() + " duplicate class(es) dropped; details in conversion.txt.";
+                + conversion.duplicateCount() + " duplicate class(es) dropped; details in conversion.txt."
+                + (resolved.android() == null ? "" : bundleSources(resolved.android()));
         }
         var archive = resolved.identification().selected();
+        if (resolved.layout() != null)
+            return "Extracted: as input.jar (" + resolved.bytes().length + " bytes, SHA-256 " + sha256(resolved.bytes()) + "), "
+                + AppLayout.text(resolved.layout());
         if (resolved.entry() != null)
             return "Extracted: nested jar " + NativeBinary.clean(resolved.entry()) + " of the bundle at " + hex(archive.offset()) + " as input.jar ("
                 + resolved.bytes().length + " bytes, SHA-256 " + sha256(resolved.bytes()) + "); rule: " + JavaBundle.RULE + ". Classpath for "
@@ -557,6 +655,18 @@ public final class InputIdentifier {
         return archive == null ? "Decompiled: the file itself, as input.class."
             : "Extracted: bytes " + hex(archive.offset()) + ".." + hex(archive.offset() + archive.length()) + " as input.jar ("
                 + resolved.bytes().length + " bytes, SHA-256 " + sha256(resolved.bytes()) + "); zip offsets count from that first byte.";
+    }
+
+    /** Phase 2DZ: which file of the bundle each converted dex file is. */
+    private static String bundleSources(AndroidBundle.Contents bundle) {
+        var out = new StringBuilder("\nDex files gathered from the bundle, in this order:");
+        int index = 1;
+        for (String source : bundle.sources()) {
+            out.append("\n  ").append(index == 1 ? "classes.dex" : "classes" + index + ".dex").append(" <- ").append(NativeBinary.clean(source));
+            index++;
+        }
+        for (String problem : bundle.problems()) out.append("\n  left out: ").append(problem);
+        return out.toString();
     }
 
     /** Phase 2CY: the APK's decoded manifest and its native libraries, as facts, signals and JSON details. */
@@ -688,6 +798,9 @@ public final class InputIdentifier {
             p += 46L + nameLength + extra + note;
         }
         if (p != e) return null;
+        // Phase 2DY: an application folder names the layout even with classes at the root: those are Spring Boot's own loader, or
+        // files a war serves, never the application.
+        if (war + boot > 0) layoutClasses = 0;
         String layout = layoutClasses > 0 ? "jar" : war > 0 ? "war" : boot > 0 ? "spring-boot" : jmod > 0 ? "jmod"
             : dex > 0 ? "android" : bundleDex > 0 || apks > 0 && classes == 0 ? "android-bundle" : classes == 0 ? "no classes" : "jar";
         String location = overlayStart >= 0 && base >= overlayStart ? "in the executable's overlay (data appended after its sections)"

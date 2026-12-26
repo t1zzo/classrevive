@@ -22,7 +22,7 @@ final class DiagnoseCommand {
             if(!options.containsKey("--output")) throw new IllegalArgumentException("Missing --output");
             Duration timeout=dev.classrevive.workbench.RequestLimits.timeoutSeconds(Integer.parseInt(options.getOrDefault("--timeout-seconds","60")));
             Path output=Path.of(options.get("--output"));
-            if(IdentifyCommand.needsIdentification(Path.of(args[1]))) out.println("Input is not named .class or .jar: identifying it from its bytes (nothing is run).");
+            if(IdentifyCommand.needsIdentification(Path.of(args[1]))) out.println("Input is not a .class or a plain .jar: identifying it from its bytes (nothing is run).");
             // Phase 2DB: --entry picks the nested jar of a bundle of jars.
             var result=new DiagnosticJob().run(Path.of(args[1]),output,timeout,options.get("--entry"));
             out.printf("Classes scanned: %d; findings: %d; limit reached: %s%n",result.classes(),result.findings(),result.limited());
