@@ -33,7 +33,7 @@ public final class DiagnosticJob {
         if(entry!=null&&(name.endsWith(".class")||name.endsWith(".jar"))) throw new IllegalArgumentException("--entry applies only to a bundle of jars, not to a .class or .jar input");
         // Phase 2CE: other inputs are identified; Java found in them is taken as data (see DecompilationJob).
         InputIdentifier.Resolved resolved=null;
-        if(!name.endsWith(".class")&&!name.endsWith(".jar")) { resolved=InputIdentifier.resolve(input,timeout,entry); name=resolved.jar()?"input.jar":"input.class"; }
+        if(!InputIdentifier.direct(input)) { resolved=InputIdentifier.resolve(input,timeout,entry); name=resolved.jar()?"input.jar":"input.class"; }
         Files.createDirectory(output);
         Path snapshot=output.resolve(name.endsWith(".jar")?"input.jar":"input.class");
         if(resolved!=null) { Files.write(snapshot,resolved.bytes(),StandardOpenOption.CREATE_NEW); InputIdentifier.record(output,resolved); }

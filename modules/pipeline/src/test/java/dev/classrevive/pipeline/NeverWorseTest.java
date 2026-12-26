@@ -48,6 +48,13 @@ class NeverWorseTest {
         assertFalse(Files.exists(out.resolve("guard/with/selection")), "the kept run is the job's selection");
         assertTrue(Files.readString(out.resolve("selection/selection.txt")).contains("Never-worse guard (Phase 2DP)"));
         assertTrue(Files.readString(out.resolve("report.txt")).contains("Never-worse guard (Phase 2DP)"));
+        // Phase 2DV: the decision as structured evidence in report.json and a tile in report.html.
+        assertEquals("with", job.guard().get("kept"));
+        String json = Files.readString(out.resolve("report.json"));
+        assertTrue(json.contains("\"never_worse_guard\":{\"engines\":[\"shadow-cfr\"],\"kept\":\"with\",\"other_run\":\"guard/without/\""), json);
+        assertTrue(json.contains("\"without\":{\"bodies_identical_or_equivalent\":"), json);
+        String html = Files.readString(out.resolve("report.html"));
+        assertTrue(html.contains("Never-worse guard") && html.contains("kept shadow-cfr"), html);
         assertFalse(Files.exists(out.resolve("TARGET_EXECUTED")));
     }
 
@@ -59,12 +66,16 @@ class NeverWorseTest {
         assertTrue(job.selection().verification().complete());
         assertFalse(job.selection().provenance().containsValue("shadow-hollow"));
         assertTrue(Files.isDirectory(out.resolve("guard/with/selection")));
+        assertEquals("without", job.guard().get("kept"));
+        assertTrue(Files.readString(out.resolve("report.json")).contains("\"kept\":\"without\",\"other_run\":\"guard/with/\""));
     }
 
     @Test void aGuardedEngineAloneIsNotWeighed() throws Exception {
         var out = directory.resolve("alone");
-        new DecompilationJob().runVerified(fixture(), out, List.of(guarded(new CfrEngine())), Duration.ofSeconds(60));
+        var job = new DecompilationJob().runVerified(fixture(), out, List.of(guarded(new CfrEngine())), Duration.ofSeconds(60));
         assertFalse(Files.exists(out.resolve("guard")));
+        assertNull(job.guard());
+        assertFalse(Files.readString(out.resolve("report.json")).contains("never_worse_guard"));
         assertTrue(Files.isDirectory(out.resolve("selection")));
     }
 

@@ -59,7 +59,7 @@ public final class Main {
             return 2;
         }
         try {
-            if (IdentifyCommand.needsIdentification(Path.of(args[1])) && Files.isRegularFile(Path.of(args[1]), LinkOption.NOFOLLOW_LINKS)) {
+            if (!IdentifyCommand.inventoried(Path.of(args[1])) && Files.isRegularFile(Path.of(args[1]), LinkOption.NOFOLLOW_LINKS)) {
                 // Phase 2CE: inspect inventories .class and .jar files; anything else is identified instead (exit 1: no inventory).
                 try {
                     var identification = dev.classrevive.pipeline.InputIdentifier.identify(Path.of(args[1]));

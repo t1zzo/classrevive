@@ -61,7 +61,7 @@ public final class SourceRepair {
             public String id() { return "javac-repair"; }
             public String version() { return System.getProperty("java.version"); }
             public List<String> command(Path input, Path output) {
-                var command = new ArrayList<>(List.of(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                var command = new ArrayList<>(List.of(CompilerJdk.java(release),
                     "-Xmx256m", "-XX:MaxMetaspaceSize=128m", "-XX:ActiveProcessorCount=2", "-Dfile.encoding=UTF-8"));
                 if (originalsOption != null) command.add(originalsOption);
                 command.addAll(List.of("-cp", String.join(java.io.File.pathSeparator, workerClasspath), SourceRepairWorker.class.getName(),

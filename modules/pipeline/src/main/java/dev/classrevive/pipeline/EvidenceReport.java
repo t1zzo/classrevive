@@ -203,7 +203,7 @@ public final class EvidenceReport {
                            Map<String,Object> stubs, Map<String,Object> deobfuscation, Map<String,Object> inferredNames,
                            Map<String,Object> dependencyCopies) throws IOException {
         var data = new TreeMap<String,Object>();
-        data.put("schema_version", 1); data.put("kind", "decompilation"); data.put("tool_version", "0.4.0");
+        data.put("schema_version", 1); data.put("kind", "decompilation"); data.put("tool_version", "0.5.0");
         data.put("input_sha256", inputHash); data.put("environment", environment());
         data.put("behavior", "NOT_VERIFIED"); data.put("engines", job.engines().stream().map(EvidenceReport::engine).toList());
         data.put("verification", verification(job.selection().verification()));
@@ -233,6 +233,9 @@ public final class EvidenceReport {
         if (deobfuscation != null) data.put("deobfuscation", deobfuscation);
         if (inferredNames != null) data.put("inferred_names", inferredNames);
         if (dependencyCopies != null) data.put("dependency_copies_removed", dependencyCopies);
+        // Phase 2DV: the never-worse guard (2DP) and the per-file swap (2DR), as selection.txt records them in prose.
+        if (job.guard() != null) data.put("never_worse_guard", job.guard());
+        if (job.perFileSwap() != null) data.put("per_file_swap", job.perFileSwap());
         write(output.resolve("report.json"), data);
     }
 }

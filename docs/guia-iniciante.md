@@ -13,7 +13,7 @@ O ClassRevive não descompila sozinho. Ele roda **quatro descompiladores conheci
 | Gera código `.java` a partir de `.jar`, `.class`, `.apk` do Android ou um `.exe` com um jar dentro | Não recupera comentários, formatação nem a maioria dos nomes de variáveis locais; a compilação apagou isso |
 | Testa se o código gerado compila de novo | Não prova que o programa se comporta igual ao original |
 | Diz quantos métodos voltaram idênticos ou equivalentes ao original | Não executa o programa analisado (isso é proposital, por segurança) |
-| Lê arquivos `.class` de qualquer versão do Java até a 28 | Não recompila nem confere arquivos feitos para Java 22 ou mais novo |
+| Lê arquivos `.class` de qualquer versão do Java até a 28, e confere quando há um JDK dessa versão instalado | Não confere arquivos que usam recursos em prévia (preview) |
 
 > **Só descompile programas que você tem o direito de analisar**: seu próprio código, código aberto, ou casos que a licença ou a lei permitem. Veja o [aviso legal](../DISCLAIMER.md) (em inglês).
 
@@ -105,7 +105,7 @@ bin\classrevive.bat decompile "$HOME\Downloads\programa.jar" --output "$HOME\Dow
 | Parte | Significado |
 |---|---|
 | `decompile` | o que você quer fazer |
-| `programa.jar` | o arquivo de entrada (`.jar`, `.class`, `.apk`, `.dex` ou um `.exe` com um jar dentro) |
+| `programa.jar` | o arquivo de entrada (`.jar`, `.class`, `.war`, `.jmod`, `.apk`, `.dex`, `.aab`, `.apks`, `.xapk` ou um `.exe` com um jar dentro) |
 | `--output ...` | onde guardar o resultado. **Tem que ser uma pasta que ainda não existe**; o ClassRevive cria. Sem `--output`, ele cria `programa-classrevive` na pasta atual |
 | `--engines all` | usar os quatro descompiladores. Sem isso ele usa só CFR e Vineflower, que é mais rápido mas costuma dar resultado pior |
 
@@ -194,7 +194,7 @@ Os jars passados assim só são lidos pelo compilador durante a conferência. El
 | `java` não é reconhecido | O JDK 21 não está instalado, ou o terminal foi aberto antes da instalação. Veja a seção 2 |
 | `compilation=WORKER_FAILED` | O compilador não rodou. Confira com `javac -version` se o JDK 21 está instalado; só o JRE não basta |
 | Demora demais ou `TIMED_OUT` | Aumente o limite por etapa, em segundos: `--timeout-seconds 600` (o padrão é 120, o máximo 3600) |
-| `UNSUPPORTED_RELEASE` | O programa foi feito para Java 22 ou mais novo; a recompilação dele ainda não pode ser conferida |
+| `UNSUPPORTED_RELEASE` | O programa foi feito para Java 22 ou mais novo e nenhum JDK dessa versão foi encontrado. Instale um (por exemplo, o JDK 25) ao lado do JDK 21, ou aponte a pasta dele em `CLASSREVIVE_JDK` |
 | `compilation=COMPILE_FAILED` | Parte do código não compilou. Veja a seção 7 (bibliotecas faltando). Os arquivos com problema aparecem em `selection/selection.txt`, e o código continua em `selection/sources/` para leitura |
 
 ## 9. Outros comandos úteis

@@ -5,7 +5,7 @@ import java.util.*;
 
 /** Phase 2CV: a short overview, and per-command help with options, defaults, examples and exit codes. */
 final class Help {
-    static final String VERSION = "0.4.0";
+    static final String VERSION = "0.5.0";
 
     /** {@code summary}: one line for the overview; {@code text}: the full help of the command. */
     record Entry(String group, String summary, String text) {}
@@ -24,9 +24,10 @@ final class Help {
         COMMANDS.put("decompile", new Entry("main", "Recover Java sources with several engines and verify them by recompiling", """
             Usage: classrevive decompile <file|folder>... [-o <output>] [options]
 
-            Decompiles .jar and .class files (any other file, such as an .exe, is identified from its bytes first;
-            an Android .apk or .dex is converted to class files by dex2jar), recompiles the result and writes sources,
-            evidence and an IDE project into a new folder.
+            Decompiles .jar and .class files, recompiles the result and writes sources, evidence and an IDE project into a
+            new folder. Also takes: Spring Boot jars, .war and .jmod (their class folder, with the bundled libraries on the
+            class path); Android .apk, .dex, .aab, .apks, .xapk and .apkm (converted to class files by dex2jar); and any
+            other file, such as an .exe, identified from its bytes first.
 
               -o, --output <folder>       New result folder (one input), or the folder that receives one result folder per
                                           input (several inputs or a folder). Default: <name>-classrevive in the current folder.
