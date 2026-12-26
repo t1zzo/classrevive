@@ -188,6 +188,13 @@ public final class BenchmarkRunner {
                     if (stubJson != null) row.put("missing_type_stubs", stubJson);
                     row.put("engines", job.engines().stream().map(EvidenceReport::engine).toList());
                     row.put("per_file_round_trip", EvidenceReport.perFile(job.perFile()));
+                    // Phase 2DV: the guard and the per-file swap on the row itself; the swapped families stay in the row's report.json.
+                    if (job.guard() != null) row.put("never_worse_guard", job.guard());
+                    if (job.perFileSwap() != null) {
+                        var swap = new TreeMap<String,Object>(job.perFileSwap());
+                        if (swap.remove("families") instanceof List<?> families) swap.put("families_swapped", families.size());
+                        row.put("per_file_swap", swap);
+                    }
                     row.put("environment_stubs", EvidenceReport.environmentStubs(job.selection().repairs()));
                     row.put("report", destination.getFileName() + "/report.json");
                     try { row.put("failure_cases", failures.capture(job, destination, variant.getKey(), caseId, false).stream().map(FailureCase::id).toList()); }

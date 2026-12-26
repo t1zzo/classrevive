@@ -100,6 +100,59 @@ class ProcessRunnerTest {
             assertFalse(ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false));
         } finally { thread.interrupt(); thread.join(7000); }
     }
+    @Test void neverRunsMoreWorkersThanTheLimitAtOnce() throws Exception {
+        // Phase 2DU: two pools at once (the never-worse guard's two selections) share one JVM-wide limit. Each worker
+        // records how many workers were running while it ran.
+        int limit = WorkerConcurrency.limit(), runs = 2 * limit + 1;
+        var results = new java.util.concurrent.ConcurrentLinkedQueue<EngineResult>();
+        var threads = new ArrayList<Thread>();
+        for (int i = 0; i < runs; i++) {
+            Path out = directory.resolve("out-" + i);
+            var thread = new Thread(() -> results.add(new ProcessRunner().run(engine("overlap"), directory, out, Duration.ofSeconds(60))));
+            thread.start(); threads.add(thread);
+        }
+        for (var thread : threads) thread.join(120_000);
+        assertEquals(runs, results.size());
+        long most = 0;
+        for (int i = 0; i < runs; i++) {
+            String text = Files.readString(directory.resolve("out-" + i + "/sources/Count.java"));
+            most = Math.max(most, Long.parseLong(text.substring(2).trim()));
+        }
+        assertTrue(most <= limit, "at most " + limit + " workers at once, saw " + most);
+        assertTrue(most >= 2, "workers still run side by side, saw " + most);
+    }
+    @Test void aWorkerWaitingForASlotIsCancelledWithoutStarting() throws Exception {
+        // Phase 2DU: with every slot taken, a run waits; interrupted while waiting, it is CANCELLED and starts nothing.
+        int limit = WorkerConcurrency.limit();
+        var holders = new ArrayList<Thread>();
+        try {
+            for (int i = 0; i < limit; i++) {
+                Path out = directory.resolve("hold-" + i);
+                var thread = new Thread(() -> new ProcessRunner().run(engine("pid"), directory, out, Duration.ofSeconds(60)));
+                thread.start(); holders.add(thread);
+            }
+            long deadline = System.nanoTime() + Duration.ofSeconds(20).toNanos();
+            for (int i = 0; i < limit; i++) {
+                Path pid = directory.resolve("hold-" + i + "/sources/pid.txt");
+                while ((!Files.exists(pid) || Files.size(pid) == 0) && System.nanoTime() < deadline) Thread.sleep(20);
+                assertTrue(Files.exists(pid), "holder " + i + " started");
+            }
+            var result = new java.util.concurrent.atomic.AtomicReference<EngineResult>();
+            Path waiting = directory.resolve("waiting");
+            var thread = new Thread(() -> result.set(new ProcessRunner().run(engine("empty"), directory, waiting, Duration.ofSeconds(60))));
+            thread.start();
+            Thread.sleep(500);
+            assertFalse(Files.exists(waiting), "no slot: the run has not started");
+            thread.interrupt(); thread.join(7000);
+            assertFalse(thread.isAlive());
+            assertEquals(EngineResult.Status.CANCELLED, result.get().status());
+            assertEquals("Worker interrupted before it started", result.get().message());
+            assertFalse(Files.exists(waiting));
+        } finally {
+            for (var holder : holders) holder.interrupt();
+            for (var holder : holders) holder.join(10_000);
+        }
+    }
     public static class Worker {
         public static void main(String[] args) throws Exception {
             switch (args[0]) {
@@ -125,6 +178,18 @@ class ProcessRunnerTest {
                         deleteTree(state);
                     }
                     Files.writeString(Path.of(args[1], "Sample.java"), "class Sample {}");
+                }
+                case "overlap" -> {
+                    Path running = Files.createDirectories(Path.of(args[1]).getParent().getParent().resolve("running"));
+                    Path me = running.resolve(ProcessHandle.current().pid() + ".run");
+                    Files.createFile(me);
+                    long most = 0;
+                    for (int i = 0; i < 15; i++) {
+                        try (var files = Files.list(running)) { most = Math.max(most, files.count()); }
+                        Thread.sleep(100);
+                    }
+                    Files.delete(me);
+                    Files.writeString(Path.of(args[1], "Count.java"), "//" + most);
                 }
                 case "noisy" -> {
                     for (int i = 0; i < 5000; i++) System.out.println("x".repeat(1000));

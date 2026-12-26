@@ -17,12 +17,14 @@ import dev.classrevive.verification.SourceText;
  * by binary name ({@code B$}) outside comments and strings, and it declares every named member ({@code class C}).
  * An outer file that refers to {@code B$C} or lacks a declaration of {@code C} is a top-level form whose member files
  * are missing (an engine that failed on them), never a nested form.
+ *
+ * <p>Public since Phase 2DR, whose per-file swap (in the pipeline) takes families whole.
  */
-final class NestingForms {
+public final class NestingForms {
     private final Map<Path,String> code = new HashMap<>();
 
     /** {@code a/B$C$D.java} and {@code a/B.java} belong to {@code a/B}. */
-    static String family(String file) {
+    public static String family(String file) {
         String stem = file.endsWith(".java") ? file.substring(0, file.length() - ".java".length()) : file;
         int slash = stem.lastIndexOf('/'), dollar = stem.indexOf('$', slash + 1);
         return dollar <= slash + 1 ? stem : stem.substring(0, dollar);
@@ -32,7 +34,7 @@ final class NestingForms {
         return files.subMap(family + "$", true, family + "%", false);
     }
     /** Every file of a family: the outer file and its {@code $} files. */
-    static SortedMap<String,Path> all(NavigableMap<String,Path> files, String family) {
+    public static SortedMap<String,Path> all(NavigableMap<String,Path> files, String family) {
         var result = new TreeMap<>(members(files, family));
         Path outer = files.get(family + ".java");
         if (outer != null) result.put(family + ".java", outer);

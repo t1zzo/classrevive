@@ -3,7 +3,7 @@ package dev.classrevive.pipeline;
 import dev.classrevive.selection.SelectionResult;
 import dev.classrevive.verification.PartialRoundTrip;
 import dev.classrevive.verification.VerificationResult;
-import java.util.List;
+import java.util.*;
 
 /**
  * Phase 2DP: the rule that keeps an optional engine's sources only when they make the result no worse. Phase 2DO measured
@@ -31,7 +31,17 @@ final class NeverWorse {
         }
     }
 
-    record Decision(boolean keptWith, String text) {}
+    /** {@code json}: the decision as report.json and the benchmark rows record it (Phase 2DV). */
+    record Decision(boolean keptWith, String text, Map<String,Object> json) {}
+
+    /** Phase 2DV: a score as report.json records it; classes compiling on their own is null when the whole compiled. */
+    static Map<String,Object> json(Score score) {
+        var data = new TreeMap<String,Object>();
+        data.put("complete", score.complete()); data.put("compiled", score.compiled()); data.put("signatures", score.signatures());
+        data.put("classes_compiling_on_their_own", score.classes() == Integer.MAX_VALUE ? null : score.classes());
+        data.put("bodies_identical_or_equivalent", score.bodies());
+        return data;
+    }
 
     static Score score(SelectionResult selection, PartialRoundTrip.Result perFile) {
         var verification = selection.verification();
@@ -61,6 +71,10 @@ final class NeverWorse {
             + "\n  with " + names + ": " + with.text()
             + "\n  without " + names + ": " + without.text()
             + "\n  The other run stays in " + DIRECTORY + "/" + (kept ? WITHOUT : WITH) + "/.\n";
-        return new Decision(kept, text);
+        var json = new TreeMap<String,Object>();
+        json.put("engines", List.copyOf(engines)); json.put("kept", kept ? "with" : "without");
+        json.put("with", json(with)); json.put("without", json(without));
+        json.put("other_run", DIRECTORY + "/" + (kept ? WITHOUT : WITH) + "/");
+        return new Decision(kept, text, json);
     }
 }
