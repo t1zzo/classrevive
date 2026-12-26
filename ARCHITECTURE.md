@@ -90,7 +90,7 @@ The `gui` module is a Swing application with FlatLaf and RSyntaxTextArea. It cal
 
 ## Known limits
 
-- javac runs on JDK 21, so recompilation covers Java 1.1 to 21 class files; newer ones are reported as `UNSUPPORTED_RELEASE`. ASM parses class files through Java 28 for everything else.
+- javac runs on JDK 21 for Java 1.1 to 21 class files, and on an installed newer JDK (`CompilerJdk`) for Java 22 and later; without one those are reported as `UNSUPPORTED_RELEASE`, and so are preview class files. ASM parses class files through Java 28 for everything else.
 - Dependencies are never downloaded; without the real libraries, external types are stand-ins and signatures are checked against guesses.
 - Generic signatures, annotations and constant values are not compared, and method-body behavior is not verified.
 - Placeholder detection is a text heuristic over the stub text the engines emit.

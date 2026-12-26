@@ -52,7 +52,7 @@ public final class PlaceholderTypes {
             public String id() { return "javac-placeholder-types"; }
             public String version() { return System.getProperty("java.version"); }
             public List<String> command(Path input, Path output) {
-                var command = new ArrayList<>(List.of(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                var command = new ArrayList<>(List.of(CompilerJdk.java(release),
                     "-Xmx512m", "-XX:MaxMetaspaceSize=128m", "-XX:ActiveProcessorCount=2", "-Dfile.encoding=UTF-8",
                     "-cp", workerClasspath, PlaceholderTypeWorker.class.getName(), input.toString(), output.toString(), Integer.toString(release)));
                 classpath.forEach(path -> command.add(path.toString())); return command;

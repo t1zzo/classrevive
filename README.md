@@ -21,7 +21,7 @@ ClassRevive runs four well-known Java decompilers (CFR, Vineflower, Procyon and 
 - It does not prove that the recovered program behaves like the original. Behavior is always reported as `NOT_VERIFIED`.
 - It cannot bring back what compilation threw away: comments, formatting and often local variable names.
 - It does not recover the original names an obfuscator removed. You can supply the obfuscator's mapping file (ProGuard, R8, yGuard), or ask for inferred names (`--infer-names`), which are marked as guesses with their evidence.
-- Recompilation runs on JDK 21, so class files built for Java 22 or newer are read and listed but not verified.
+- Recompiling class files built for Java 22 or newer needs a JDK of that version installed beside JDK 21 ([how it is found](docs/getting-started.md#java-22-and-newer)). Without one they are decompiled but not verified.
 - It is not a malware scanner or a sandbox. Its worker JVMs isolate faults, not hostile code.
 - It does not decompile native code to Java. Bundled native libraries can be triaged, optionally with a Ghidra you install yourself.
 
