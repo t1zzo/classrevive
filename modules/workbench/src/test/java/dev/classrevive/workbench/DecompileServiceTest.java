@@ -158,6 +158,32 @@ class DecompileServiceTest {
         };
     }
 
+    /** Phase 2DY: a Spring Boot jar compiles against its own bundled library, without inferred stubs. */
+    @Test void aSpringBootJarIsVerifiedAgainstItsBundledLibraries() throws Exception {
+        var application = jar("app/Use.java", """
+            package app;
+            public class Use { public int call() { return lib.Missing.value(); } }
+            """, "package lib; public class Missing { public static int value() { return 1; } }");
+        var library = directory.resolve("library.jar");
+        try (var zip = new ZipOutputStream(Files.newOutputStream(library))) {
+            zip.putNextEntry(new ZipEntry("lib/Missing.class"));
+            zip.write(Files.readAllBytes(directory.resolve("lib-classes/lib/Missing.class")));
+        }
+        var boot = directory.resolve("service.jar");
+        try (var from = new ZipFile(application.toFile()); var zip = new ZipOutputStream(Files.newOutputStream(boot))) {
+            zip.putNextEntry(new ZipEntry("BOOT-INF/classes/app/Use.class"));
+            zip.write(from.getInputStream(from.getEntry("app/Use.class")).readAllBytes());
+            zip.putNextEntry(new ZipEntry("BOOT-INF/lib/library.jar"));
+            zip.write(Files.readAllBytes(library));
+        }
+        var request = new DecompileRequest(boot, directory.resolve("boot"), EngineRegistry.parse("cfr"), Duration.ofSeconds(60), List.of(), null, false);
+        var decompiled = new DecompileService().decompile(request, new Recorder());
+        assertTrue(decompiled.job().selection().verification().complete(), decompiled.job().selection().verification().detail());
+        assertTrue(Files.isRegularFile(decompiled.output().resolve("selection/sources/app/Use.java")));
+        assertTrue(decompiled.origin().contains("1 application classes taken from BOOT-INF/classes/, 1 bundled library on the classpath"), decompiled.origin());
+        assertTrue(Files.isRegularFile(decompiled.output().resolve("project/lib/application-libraries.jar")));
+    }
+
     private Path jar(String path, String source, String library) throws Exception {
         var sources = Files.createDirectories(directory.resolve("src-" + path.hashCode()));
         var classes = Files.createDirectories(directory.resolve("classes-" + path.hashCode()));
