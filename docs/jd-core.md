@@ -58,12 +58,13 @@ Otherwise the result without JD-Core is kept, exactly as the four engines would 
 
 **Where the decision is recorded:**
 - `guard/guard.txt` and the end of `selection/selection.txt` and `report.txt` record the decision with both sets of numbers.
+- `report.json` holds the same decision as `never_worse_guard`, `report.html` shows it as a tile, and each benchmark row carries it.
 - The run that was not kept stays in `guard/with/` or `guard/without/`.
 
 **In the measurements:**
 - **On the 23 jars:** the guard kept JD-Core's result on 9 and left it out on the rest. No measure was worse than with the four engines on any jar.
 
-**The price:** a second selection. In the measurements the job took 2.1 times as long overall, from 1.4 to 3.2 times per jar. JD-Core itself is fast: 0.2 to 9 s per jar.
+**The price:** a second selection. In the measurements the job took 2.1 times as long overall, from 1.4 to 3.2 times per jar. The two selections now run at once, within the same limit on worker JVMs, which cut the time of such jobs by 44 % on three obfuscated jars. JD-Core itself is fast: 0.2 to 9 s per jar.
 
 ## What the worker does
 

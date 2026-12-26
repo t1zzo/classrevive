@@ -22,7 +22,10 @@ public final class DecompileService {
         if (request.entry() != null && named)
             throw new IllegalArgumentException("--entry applies only to a bundle of jars, not to a .class or .jar input");
         DecompilationJob.VerifiedJob job;
-        if (!named && (request.entry() != null || InputIdentifier.identify(request.input()).verdict() == InputIdentifier.Verdict.JAVA_BUNDLE)) {
+        // Phase 2DY: an application archive (Spring Boot, war, jmod) brings its own libraries, like a bundle of jars.
+        var verdict = InputIdentifier.direct(request.input()) ? null : InputIdentifier.identify(request.input()).verdict();
+        if (verdict != null && (request.entry() != null || verdict == InputIdentifier.Verdict.JAVA_BUNDLE
+                || verdict == InputIdentifier.Verdict.JAVA_ARCHIVE_OTHER_LAYOUT)) {
             job = bundle(request, listener, output);
         } else {
             job = job(request, listener).runVerified(request.input(), request.output(), request.engines(), request.timeout(), request.dependencies());
@@ -35,13 +38,15 @@ public final class DecompileService {
      * Phase 2DB: a bundle of jars. The chosen nested jar is decompiled under its own name and the bundle's other jars with
      * classes join the --classpath JARs (most classes first, up to {@link RequestLimits#MAX_DEPENDENCIES} in all); they are
      * written to a temporary folder as data and removed afterwards. The origin is recorded even when the job fails.
+     * Phase 2DY: an application archive goes the same way: its class folder is decompiled under the archive's name, and its
+     * bundled libraries, merged, join the --classpath JARs.
      */
     private DecompilationJob.VerifiedJob bundle(DecompileRequest request, JobListener listener, Path output) throws IOException, InterruptedException {
-        var resolved = InputIdentifier.resolve(request.input(), request.timeout(), request.entry());
+        var resolved = InputIdentifier.resolve(request.input(), request.timeout(), request.entry(), request.dependencies());
         Path work = Files.createTempDirectory("classrevive-bundle");
         boolean existed = Files.exists(output, LinkOption.NOFOLLOW_LINKS);
         try {
-            Path main = Files.createDirectory(work.resolve("main")).resolve(fileName(resolved.entry()));
+            Path main = Files.createDirectory(work.resolve("main")).resolve(fileName(resolved.entry() == null ? base(request.input()) : resolved.entry()));
             Files.write(main, resolved.bytes(), StandardOpenOption.CREATE_NEW);
             var dependencies = new ArrayList<>(request.dependencies());
             var used = new LinkedHashMap<String,byte[]>();
@@ -69,6 +74,13 @@ public final class DecompileService {
     private static DecompilationJob job(DecompileRequest request, JobListener listener) {
         return new DecompilationJob().withEngineCache(request.engineCache()).withStubs(request.stubs())
             .withDeobfuscation(request.deobfuscate()).withInferNamesLevel(request.inferNames()).withListener(listener);
+    }
+
+    /** The input's file name without its extension: the name an application archive's classes are decompiled under. */
+    private static String base(Path input) {
+        String name = String.valueOf(input.getFileName());
+        int dot = name.lastIndexOf('.');
+        return dot <= 0 ? name : name.substring(0, dot);
     }
 
     /** A nested jar's base name as a portable file name ending in .jar. */

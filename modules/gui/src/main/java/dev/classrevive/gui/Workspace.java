@@ -90,10 +90,9 @@ public final class Workspace {
     public static Workspace openInput(Path file, Path cache) throws IOException {
         file = file.toAbsolutePath().normalize();
         if (!Files.isRegularFile(file)) throw new Unreadable(Text.t("error.notAFile", file.getFileName()), file.toString());
-        String name = file.getFileName().toString().toLowerCase(Locale.ROOT);
         InputIdentifier.Identification identification = null;
         Path inspected = file;
-        if (!name.endsWith(".jar") && !name.endsWith(".class")) {
+        if (!InputIdentifier.direct(file)) {
             identification = InputIdentifier.identify(file);
             if (!identification.javaAvailable())
                 throw new Unreadable(Text.t("error.noJava", file.getFileName(), identification.format()), identification.text());

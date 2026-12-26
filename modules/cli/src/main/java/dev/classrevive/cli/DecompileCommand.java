@@ -7,7 +7,8 @@ import java.nio.file.*;
 import java.util.*;
 
 final class DecompileCommand {
-    /** Phase 2CV: a folder given as input contributes its .jar and .class files, at most this many. */
+    /** Phase 2CV: a folder given as input contributes the files named like one of these, at most {@link #MAX_FOLDER_INPUTS}. */
+    static final String FOLDER_INPUTS = ".*\\.(jar|class|war|jmod|apk|dex|aab|apks|xapk|apkm)";
     static final int MAX_FOLDER_INPUTS = 100;
 
     private DecompileCommand() {}
@@ -59,7 +60,7 @@ final class DecompileCommand {
         return failed == 0 ? 0 : 1;
     }
 
-    /** The positional inputs, with each folder replaced by its .jar and .class files (sorted, not recursive). */
+    /** The positional inputs, with each folder replaced by the Java and Android files in it (sorted, not recursive). */
     static List<Path> inputs(List<String> names) throws IOException {
         var inputs = new ArrayList<Path>();
         for (String name : names) {
@@ -67,8 +68,8 @@ final class DecompileCommand {
             if (!Files.isDirectory(path)) { inputs.add(path); continue; }
             try (var files = Files.list(path)) {
                 var found = files.filter(file -> Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS))
-                    .filter(file -> file.getFileName().toString().toLowerCase(Locale.ROOT).matches(".*\\.(jar|class)")).sorted().toList();
-                if (found.isEmpty()) throw new IllegalArgumentException("no .jar or .class file in " + name);
+                    .filter(file -> file.getFileName().toString().toLowerCase(Locale.ROOT).matches(FOLDER_INPUTS)).sorted().toList();
+                if (found.isEmpty()) throw new IllegalArgumentException("no .jar, .class, .war, .jmod or Android file in " + name);
                 inputs.addAll(found);
             }
         }
@@ -84,7 +85,7 @@ final class DecompileCommand {
             String unreadable = missingInput(options.input());
             if (unreadable != null) { err.println("Decompilation failed: " + Main.safe(unreadable)); return 1; }
             if (IdentifyCommand.needsIdentification(options.input()))
-                out.println("Input is not named .class or .jar: identifying it from its bytes (nothing is run).");
+                out.println("Input is not a .class or a plain .jar: identifying it from its bytes (nothing is run).");
             out.println("Preparing input; selected engines run in separate JVMs (2 to 4 concurrently, by processor count).");
             var decompiled = new DecompileService().decompile(options.request(), progress(err));
             var job = decompiled.job();
