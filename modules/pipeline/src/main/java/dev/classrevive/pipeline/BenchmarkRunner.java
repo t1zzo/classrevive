@@ -188,6 +188,13 @@ public final class BenchmarkRunner {
                     if (stubJson != null) row.put("missing_type_stubs", stubJson);
                     row.put("engines", job.engines().stream().map(EvidenceReport::engine).toList());
                     row.put("per_file_round_trip", EvidenceReport.perFile(job.perFile()));
+                    // Phase 2DV: the guard and the per-file swap on the row itself; the swapped families stay in the row's report.json.
+                    if (job.guard() != null) row.put("never_worse_guard", job.guard());
+                    if (job.perFileSwap() != null) {
+                        var swap = new TreeMap<String,Object>(job.perFileSwap());
+                        if (swap.remove("families") instanceof List<?> families) swap.put("families_swapped", families.size());
+                        row.put("per_file_swap", swap);
+                    }
                     row.put("environment_stubs", EvidenceReport.environmentStubs(job.selection().repairs()));
                     row.put("report", destination.getFileName() + "/report.json");
                     try { row.put("failure_cases", failures.capture(job, destination, variant.getKey(), caseId, false).stream().map(FailureCase::id).toList()); }
@@ -219,7 +226,7 @@ public final class BenchmarkRunner {
             + "\n## Failure signatures (failure lab)\n\n" + FailureCollector.markdown(lab, 20)
             + "\nCases are in [failures/](failures/failures.md); each `failure-NNNN` directory holds its classes and evidence.\n";
         var report = new TreeMap<String,Object>();
-        report.put("schema_version", 1); report.put("kind", "benchmark"); report.put("tool_version", "0.4.0");
+        report.put("schema_version", 1); report.put("kind", "benchmark"); report.put("tool_version", "0.5.0");
         report.put("environment", EvidenceReport.environment()); report.put("behavior", "NOT_VERIFIED");
         report.put("method", "Fixed-order single trial; variants sequential; combined engines and candidate compilations 2 to 4 concurrent (half the processors); fresh worker JVMs; no warmup; compiler-guided source repair only in the combined variant");
         report.put("timeout_seconds_per_worker", timeout.toSeconds()); report.put("samples", inputs.size());

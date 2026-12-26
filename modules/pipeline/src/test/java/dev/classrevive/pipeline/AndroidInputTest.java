@@ -16,7 +16,7 @@ class AndroidInputTest {
     static final Path FIXTURES = Path.of("../../benchmarks/android");
     @TempDir Path directory;
 
-    @Test void apkAndDexAreRecognizedAndAppBundlesAreNamed() throws Exception {
+    @Test void apkDexAndAppBundlesAreRecognized() throws Exception {
         var apk = InputIdentifier.identify(FIXTURES.resolve("notes.apk"));
         assertEquals(Verdict.ANDROID_PACKAGE, apk.verdict(), apk.text());
         assertEquals("Android package (APK: 2 dex file(s) at the root, AndroidManifest.xml)", apk.format());
@@ -36,12 +36,13 @@ class AndroidInputTest {
         var bundle = InputIdentifierTest.identify(zip(Map.of("base/dex/classes.dex", dexBytes, "base/manifest/AndroidManifest.xml", new byte[8],
             "BundleConfig.pb", new byte[4])), "app.aab");
         assertEquals(Verdict.ANDROID_BUNDLE, bundle.verdict(), bundle.text());
-        assertFalse(bundle.javaAvailable());
-        assertTrue(bundle.explanation().contains("bundletool"), bundle.explanation());
+        assertTrue(bundle.javaAvailable() && bundle.dalvik());
+        assertTrue(bundle.explanation().contains("base and feature modules"), bundle.explanation());
         var splits = InputIdentifierTest.identify(zip(Map.of("base.apk", new byte[30], "split_config.arm64_v8a.apk", new byte[30])), "app.apks");
         assertEquals(Verdict.ANDROID_BUNDLE, splits.verdict(), splits.text());
         Path splitsFile = Files.write(directory.resolve("app.xapk"), zip(Map.of("base.apk", new byte[30], "split.apk", new byte[30])));
-        assertThrows(InputIdentifier.NoJavaException.class, () -> InputIdentifier.resolve(splitsFile));
+        var unreadable = assertThrows(IOException.class, () -> InputIdentifier.resolve(splitsFile));
+        assertTrue(unreadable.getMessage().contains("base.apk: not a valid zip"), unreadable.getMessage());
 
         // A dex under assets/ is data: reported, not taken for the app's code.
         var payload = InputIdentifierTest.identify(zip(Map.of("classes.dex", dexBytes, "assets/payload.dex", dexBytes)), "app.apk");
@@ -76,6 +77,58 @@ class AndroidInputTest {
         var report = (Map<?,?>) Json.decode(Files.readString(output.resolve("report.json")));
         var recorded = (Map<?,?>) ((Map<?,?>) report.get("input_origin")).get("conversion");
         assertEquals("the converted class files, not the dex", recorded.get("measured_against"));
+    }
+
+    /** Phase 2DZ: an app bundle's modules and a split set's APKs give the same classes as the APK they were cut from. */
+    @Test void appBundlesAndSplitApksAreConvertedLikeAnApk() throws Exception {
+        byte[] apk = Files.readAllBytes(FIXTURES.resolve("notes.apk"));
+        var parts = new TreeMap<String, byte[]>();
+        try (var in = new ZipInputStream(new ByteArrayInputStream(apk))) {
+            for (ZipEntry entry; (entry = in.getNextEntry()) != null; ) parts.put(entry.getName(), in.readAllBytes());
+        }
+        var expected = classNames(InputIdentifier.resolve(FIXTURES.resolve("notes.apk")).bytes());
+        assertEquals(7, expected.size());
+
+        // The second dex file is a feature module: "alpha" sorts before "base", which still comes first.
+        Path aab = Files.write(directory.resolve("app.aab"), zip(Map.of("base/dex/classes.dex", parts.get("classes.dex"),
+            "alpha/dex/classes.dex", parts.get("classes2.dex"), "base/manifest/AndroidManifest.xml", new byte[8], "BundleConfig.pb", new byte[4])));
+        var bundle = InputIdentifier.resolve(aab);
+        assertEquals(expected, classNames(bundle.bytes()));
+        assertEquals(List.of("base/dex/classes.dex", "alpha/dex/classes.dex"), bundle.android().sources());
+
+        byte[] manifest = AxmlFixture.encode(List.of(new AxmlFixture.Start("manifest", List.of(AxmlFixture.plain("package", "demo.notes"))),
+            new AxmlFixture.End("manifest")), false);
+        byte[] base = zip(Map.of("classes.dex", parts.get("classes.dex"), "AndroidManifest.xml", manifest));
+        byte[] feature = zip(Map.of("classes.dex", parts.get("classes2.dex")));
+        byte[] config = zip(Map.of("lib/arm64-v8a/libx.so", new byte[16]));
+        Path xapk = Files.write(directory.resolve("app.xapk"), zip(Map.of("demo.notes.apk", base, "config.arm64_v8a.apk", config,
+            "split_feature.apk", feature, "manifest.json", new byte[] {'{', '}'})));
+        Path output = directory.resolve("out");
+        var job = new DecompilationJob().runVerified(xapk, output, List.of(new CfrEngine()), Duration.ofSeconds(180));
+        assertTrue(job.selection().verification().complete(), job.selection().verification().detail());
+        assertTrue(Files.exists(output.resolve("selection/sources/demo/util/Strings.java")), "the feature split is decompiled too");
+        String origin = Files.readString(output.resolve("input-origin/identification.txt"));
+        assertTrue(origin.contains("classes.dex <- demo.notes.apk!/classes.dex"), origin);
+        assertTrue(origin.contains("classes2.dex <- split_feature.apk!/classes.dex"), origin);
+        assertTrue(origin.contains("base APK: demo.notes.apk"), origin);
+        assertTrue(Files.isRegularFile(output.resolve("input-origin/AndroidManifest.xml")), "the base APK's manifest is decoded");
+        assertTrue(origin.contains("Android package demo.notes"), origin);
+
+        // bundletool's own set: its splits, never the standalone APKs that repeat them for older devices.
+        Path apks = Files.write(directory.resolve("app.apks"), zip(Map.of("splits/base-master.apk", base, "splits/feature-master.apk", feature,
+            "standalones/standalone-hdpi.apk", apk, "toc.pb", new byte[4])));
+        var splits = InputIdentifier.resolve(apks);
+        assertEquals(expected, classNames(splits.bytes()));
+        assertEquals(List.of("splits/base-master.apk!/classes.dex", "splits/feature-master.apk!/classes.dex"), splits.android().sources());
+        assertEquals(0, splits.conversion().duplicateCount());
+    }
+
+    private static Set<String> classNames(byte[] jar) throws IOException {
+        var names = new TreeSet<String>();
+        try (var in = new ZipInputStream(new ByteArrayInputStream(jar))) {
+            for (ZipEntry entry; (entry = in.getNextEntry()) != null; ) if (entry.getName().endsWith(".class")) names.add(entry.getName());
+        }
+        return names;
     }
 
     /** Phase 2CX: JADX reads the original dex files; CFR reads the converted classes; both are measured the same way. */

@@ -35,7 +35,7 @@ The build has 17 Gradle modules under `modules/`. Arrows point to what a module 
 Everything that runs third-party or heavy code on target-derived data runs in a separate JVM started by `ProcessRunner`: each decompiler, javac, the transform and rename workers, the dex2jar conversion, the bytecode fallback, the diagnostics scan and the link check. A worker gets:
 
 - the running JDK's `java`, an explicit class path, and an environment with `JAVA_TOOL_OPTIONS`, `_JAVA_OPTIONS` and `JDK_JAVA_OPTIONS` removed, so injected JVM flags are not inherited;
-- a wall-clock timeout, a heap and metaspace limit (decompiler heaps are sized by the input, up to 1 GiB), a retained-log limit and an output budget measured while it runs;
+- a wall-clock timeout, a heap and metaspace limit (decompiler heaps are sized by the input, up to 1 GiB, or up to 3 GiB for inputs over 8 MiB when the machine has the memory), a retained-log limit and an output budget measured while it runs;
 - a fixed protocol: inputs and outputs are files in the job folder, read back strictly by the parent.
 
 Worker JVMs are fault isolation, **not an operating-system sandbox**. For deliberately hostile files, run ClassRevive in an isolated VM.
@@ -90,7 +90,7 @@ The `gui` module is a Swing application with FlatLaf and RSyntaxTextArea. It cal
 
 ## Known limits
 
-- javac runs on JDK 21, so recompilation covers Java 1.1 to 21 class files; newer ones are reported as `UNSUPPORTED_RELEASE`. ASM parses class files through Java 28 for everything else.
+- javac runs on JDK 21 for Java 1.1 to 21 class files, and on an installed newer JDK (`CompilerJdk`) for Java 22 and later; without one those are reported as `UNSUPPORTED_RELEASE`, and so are preview class files. ASM parses class files through Java 28 for everything else.
 - Dependencies are never downloaded; without the real libraries, external types are stand-ins and signatures are checked against guesses.
 - Generic signatures, annotations and constant values are not compared, and method-body behavior is not verified.
 - Placeholder detection is a text heuristic over the stub text the engines emit.

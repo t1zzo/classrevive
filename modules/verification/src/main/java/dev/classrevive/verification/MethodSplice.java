@@ -121,7 +121,7 @@ public final class MethodSplice {
             public String id() { return "javac-splice"; }
             public String version() { return System.getProperty("java.version"); }
             public List<String> command(Path input, Path output) {
-                var command = new ArrayList<>(List.of(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                var command = new ArrayList<>(List.of(CompilerJdk.java(release),
                     "-Xmx512m", "-XX:MaxMetaspaceSize=128m", "-XX:ActiveProcessorCount=2", "-Dfile.encoding=UTF-8",
                     "-cp", String.join(java.io.File.pathSeparator, classpath), MethodSpliceWorker.class.getName(),
                     input.toString(), output.toString(), Integer.toString(release), jar.toString(), Long.toString(budget),

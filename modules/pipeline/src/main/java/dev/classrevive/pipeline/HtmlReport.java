@@ -163,6 +163,20 @@ final class HtmlReport {
             out.append(tile("Application code", own + " classes", ownExact + " exact; " + libraries.libraryClasses() + " classes belong to "
                 + libraries.libraries().size() + " bundled librar" + (libraries.libraries().size() == 1 ? "y" : "ies")));
         }
+        // Phase 2DV: the never-worse guard and the per-file swap, when they ran.
+        if (job.guard() != null) {
+            var guard = job.guard();
+            boolean keptWith = "with".equals(guard.get("kept"));
+            out.append(tile("Never-worse guard", (keptWith ? "kept " : "left out ") + escape(String.join(", ", strings(guard.get("engines")))),
+                "with: " + scoreNote(guard.get("with")) + "; without: " + scoreNote(guard.get("without"))));
+        }
+        if (job.perFileSwap() != null && number(job.perFileSwap().get("proposed")) > 0) {
+            var swap = job.perFileSwap();
+            boolean kept = Boolean.TRUE.equals(swap.get("kept"));
+            out.append(tile("Per-file swap", kept ? (swap.get("families") instanceof List<?> list ? list.size() : 0) + " famil"
+                    + ((swap.get("families") instanceof List<?> one && one.size() == 1) ? "y" : "ies") + " swapped" : "not kept",
+                "with the swaps: " + scoreNote(swap.get("with_swaps")) + "; without: " + scoreNote(swap.get("without_swaps"))));
+        }
         if (compiler != null && compiler.classes() > 0) {
             String producer = compiler.language().equals("Java")
                 ? (compiler.javaCompiler().equals("javac") && compiler.javacAtLeast() > 0 ? "javac " + compiler.javacAtLeast() + "+" : compiler.javaCompiler())
@@ -228,6 +242,18 @@ final class HtmlReport {
             .append("<code>selection/selection.txt</code>.</p>\n<footer>Written by ClassRevive. Static analysis only: nothing from the input was run.</footer>\n")
             .append("</main></body></html>\n");
         return out.toString();
+    }
+
+    private static List<String> strings(Object value) {
+        return value instanceof List<?> list ? list.stream().map(String::valueOf).toList() : List.of();
+    }
+    private static long number(Object value) { return value instanceof Number n ? n.longValue() : 0; }
+    /** A score of the never-worse rule in a few words (Phase 2DV). */
+    private static String scoreNote(Object value) {
+        if (!(value instanceof Map<?,?> score)) return "n/a";
+        Object classes = score.get("classes_compiling_on_their_own");
+        return number(score.get("bodies_identical_or_equivalent")) + " bodies, " + (classes == null ? "all" : String.valueOf(classes))
+            + " classes on their own, " + number(score.get("signatures")) + " signatures";
     }
 
     private static String tile(String label, String value, String note) { return tile(label, value, note, null); }

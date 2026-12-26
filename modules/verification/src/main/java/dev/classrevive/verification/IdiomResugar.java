@@ -48,7 +48,7 @@ public final class IdiomResugar {
             public String id() { return "javac-idioms"; }
             public String version() { return System.getProperty("java.version"); }
             public List<String> command(Path input, Path output) {
-                var command = new ArrayList<>(List.of(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                var command = new ArrayList<>(List.of(CompilerJdk.java(release),
                     "-Xmx512m", "-XX:MaxMetaspaceSize=128m", "-XX:ActiveProcessorCount=2", "-Dfile.encoding=UTF-8",
                     "-cp", String.join(java.io.File.pathSeparator, classpath), IdiomResugarWorker.class.getName(),
                     input.toString(), output.toString(), Integer.toString(release), jar.toString(), Long.toString(budget)));

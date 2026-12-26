@@ -35,7 +35,9 @@ public final class CompilerVerifier {
             : "release=" + release) + (descriptors > 0 ? "; module descriptor not recompiled" : "");
         if (release < 0)
             return new VerificationResult(VerificationResult.Status.UNSUPPORTED_RELEASE, 0, 0, expectedCount, 0,
-                "JDK 21 verifies class files up to Java 21 (Java 1.1..7 with --release 8); preview unsupported", coverage(expectedByClass, Map.of()));
+                unsupported(originals), coverage(expectedByClass, Map.of()));
+        if (release > CompilerJdk.running()) releaseNote += CompilerJdk.forRelease(release)
+            .map(jdk -> "; javac of JDK " + jdk.feature() + " (found through " + jdk.foundBy() + ")").orElse("");
         Path workerLocation;
         try { workerLocation = Path.of(CompilerWorker.class.getProtectionDomain().getCodeSource().getLocation().toURI()); }
         catch (Exception error) { throw new IOException("Cannot locate compiler worker", error); }
@@ -45,7 +47,7 @@ public final class CompilerVerifier {
             public String id() { return "javac"; }
             public String version() { return System.getProperty("java.version"); }
             public List<String> command(Path input, Path output) {
-                var command = new ArrayList<>(List.of(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                var command = new ArrayList<>(List.of(CompilerJdk.java(release),
                     "-Xmx256m", "-XX:MaxMetaspaceSize=128m", "-XX:ActiveProcessorCount=2", "-Dfile.encoding=UTF-8",
                     "-cp", workerLocation.toString(), CompilerWorker.class.getName(), input.toString(), output.toString(), Integer.toString(release)));
                 classpath.forEach(path->command.add(path.toString())); return command;
@@ -108,13 +110,22 @@ public final class CompilerVerifier {
         }
         return List.copyOf(result);
     }
+    /** Why {@link #release} refused the originals, and what would let them be verified. */
+    static String unsupported(List<ClassInfo> originals) {
+        int release = originals.stream().mapToInt(ClassInfo::javaVersion).max().orElse(CompilerJdk.running());
+        if (originals.stream().anyMatch(c -> c.minorVersion() == 65535)) return "Class files that use preview features (Java " + release + ") are not recompiled";
+        if (release > CompilerJdk.NEWEST) return "Class files of Java " + release + " are not recompiled: the newest supported release is " + CompilerJdk.NEWEST;
+        return "Java " + release + " class files need the javac of JDK " + release + " or newer, and none was found: install one, or name its folder in "
+            + CompilerJdk.VARIABLE;
+    }
     /**
-     * The javac release for the originals, or -1 when JDK 21 cannot compile for it (newer than 21, or preview). Java 1.1..7
+     * The javac release for the originals, or -1 when no JDK can compile for it: preview class files, or newer than the running
+     * JDK with no newer one installed ({@link CompilerJdk}, Phase 2EA). Java 1.1..7
      * class files are verified with {@code --release 8}, the lowest release javac 21 accepts; their source is valid Java 8.
      */
     static int release(List<ClassInfo> originals) {
         int release = originals.stream().mapToInt(ClassInfo::javaVersion).max().orElse(21);
-        if (release > 21 || originals.stream().anyMatch(c -> c.minorVersion() == 65535)) return -1;
+        if (originals.stream().anyMatch(c -> c.minorVersion() == 65535) || CompilerJdk.forRelease(release).isEmpty()) return -1;
         return Math.max(8, release);
     }
     /**

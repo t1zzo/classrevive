@@ -105,7 +105,7 @@ class CliUsabilityTest {
 
         Path empty = Files.createDirectories(directory.resolve("empty"));
         assertEquals(2, run("decompile", empty.toString(), "-o", out.toString()));
-        assertTrue(errors.toString().contains("no .jar or .class file"));
+        assertTrue(errors.toString().contains("no .jar, .class, .war, .jmod or Android file"));
         assertEquals(2, run("decompile", folder.toString(), "-o", out.toString(), "-e", "nope"), "invalid options stop the whole run");
         assertFalse(Files.exists(out.resolve("Alpha-classrevive-3")));
     }

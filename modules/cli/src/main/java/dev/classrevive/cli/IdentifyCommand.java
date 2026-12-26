@@ -37,10 +37,12 @@ final class IdentifyCommand {
         }
     }
 
-    static boolean needsIdentification(Path input) {
-        Path name = input.getFileName();
-        String lower = name == null ? "" : name.toString().toLowerCase(Locale.ROOT);
-        return !lower.endsWith(".class") && !lower.endsWith(".jar");
+    static boolean needsIdentification(Path input) { return !InputIdentifier.direct(input); }
+
+    /** What {@code inspect} can list: any .class or .jar, wherever the jar keeps its classes. */
+    static boolean inventoried(Path input) {
+        String name = input.getFileName() == null ? "" : input.getFileName().toString().toLowerCase(Locale.ROOT);
+        return name.endsWith(".class") || name.endsWith(".jar");
     }
 
     static void print(InputIdentifier.Identification identification, PrintStream out) {

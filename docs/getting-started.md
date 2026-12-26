@@ -13,7 +13,7 @@ ClassRevive does not decompile on its own. It runs **four established decompiler
 | Turn a `.jar`, `.class`, Android `.apk` or an `.exe` with an embedded jar into `.java` code | Bring back comments, formatting or most local variable names; compilation discarded them |
 | Check whether the generated code compiles again | Prove that the program behaves like the original |
 | Tell you how many methods came back identical or equivalent to the original | Run the program it analyzes; that is deliberate, for safety |
-| Read class files of any Java version up to 28 | Recompile and verify class files built for Java 22 or newer |
+| Read class files of any Java version up to 28, and verify them when a JDK of that version is installed | Verify class files that use preview features |
 
 > **Only decompile software you have the right to analyze**: your own code, open-source code, or cases your license or the law allows. See the [disclaimer](../DISCLAIMER.md).
 
@@ -112,7 +112,7 @@ bin\classrevive.bat decompile "$HOME\Downloads\program.jar" --output "$HOME\Down
 | Part | Meaning |
 |---|---|
 | `decompile` | what you want to do |
-| `program.jar` | the input file (`.jar`, `.class`, `.apk`, `.dex` or an `.exe` that carries a jar) |
+| `program.jar` | the input file (`.jar`, `.class`, `.war`, `.jmod`, `.apk`, `.dex`, `.aab`, `.apks`, `.xapk` or an `.exe` that carries a jar) |
 | `--output ...` | where to put the result. **It must be a folder that does not exist yet**; ClassRevive creates it. Without `--output`, it creates `program-classrevive` in the current folder |
 | `--engines all` | use all four decompilers. Without it, only CFR and Vineflower run, which is faster but usually gives a worse result |
 
@@ -201,8 +201,14 @@ Jars passed this way are only read by the compiler during the check. They are ne
 | `java` is not recognized | The JDK 21 is not installed, or the terminal was opened before the installation. See section 2 |
 | `compilation=WORKER_FAILED` | The compiler did not run. Check with `javac -version` that a JDK 21 is installed; a JRE is not enough |
 | Very slow, or `TIMED_OUT` | Raise the limit per step, in seconds: `--timeout-seconds 600` (default 120, maximum 3600) |
-| `UNSUPPORTED_RELEASE` | The program was built for Java 22 or newer; its recompilation cannot be checked yet. |
+| `UNSUPPORTED_RELEASE` | The program was built for Java 22 or newer and no JDK that new was found. Install one; see [Java 22 and newer](#java-22-and-newer) |
 | `compilation=COMPILE_FAILED` | Part of the code did not compile. See section 7 (missing libraries). The files with problems are listed in `selection/selection.txt`, and the code is still in `selection/sources/` for reading |
+
+### Java 22 and newer
+
+ClassRevive runs on JDK 21, whose compiler cannot read or write class files of later versions. For a program built for Java 22 or newer, it uses the compiler of a newer JDK, if you have one. Keep JDK 21 as the one ClassRevive runs on and install the other beside it (JDK 25 covers everything up to Java 25).
+
+It is found by itself in the usual install folders, or through `JAVA_HOME`. To choose one, set `CLASSREVIVE_JDK` to its folder. The verification detail in `selection/selection.txt` names the JDK used. Programs built for Java 21 or older always use JDK 21, so their results do not depend on what else is installed.
 
 ## 9. Other useful commands
 
