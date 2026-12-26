@@ -2,6 +2,26 @@
 
 All notable changes to ClassRevive are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/). Before 1.0.0, minor versions may change command options and report fields; report schema changes stay additive within `schema_version` 1.
 
+## [0.5.0] - 2026-12-26
+
+### Inputs
+
+- Spring Boot jars, `.war` and `.jmod` files are taken directly by `decompile` and `diagnose`: the classes and resources of their class folder (`BOOT-INF/classes`, `WEB-INF/classes`, `classes`) become the program. A Spring Boot jar failed before with "class entry identity mismatch", and the others were only named. `decompile` also gives the libraries they carry to the compiler, merged into one jar with the first definition of each class, so the sources are checked against the real libraries without `--classpath`.
+- Android app bundles (`.aab`) and split APK sets (`.apks`, `.xapk`, `.apkm`) are converted like an APK: the dex files of the base and of every module or split that has code, the base first. An app bundle's protobuf manifest is not decoded.
+- A folder given to `decompile` also contributes these files, and the desktop opens them.
+- Known limit: the JDK's own modules (a jmod such as `java.logging`) are decompiled but do not recompile, because javac refuses packages the JDK already has.
+
+### Verification
+
+- Classes built for Java 22 and later are recompiled and round-tripped when a newer JDK is installed; before, they always reported `UNSUPPORTED_RELEASE`. ClassRevive itself still runs on Java 21. The JDK is found through `-Dclassrevive.jdk`, `CLASSREVIVE_JDK`, `JAVA_HOME` or the usual install folders (`none` turns the lookup off), and nothing is downloaded. Without one, the message says what to install. Preview class files are still unsupported.
+
+### Engines and selection
+
+- Per-file swap: when the selected sources do not compile as a whole, each file is measured on its own in every other engine's version, and a version is taken when it is no worse on both measures (classes that compile, method bodies that round-trip) and better on one. The swapped result is kept only when no measure of the whole gets worse. The decision is in `per-file-swap/swap.txt`, `selection.txt`, `report.json` (`per_file_swap`) and `report.html`.
+- The step that fills in missing classes prefers versions javac did not stop on while parsing, and never replaces a mix that parses with one that does not.
+- Larger heaps for very large inputs: up to 2 GiB for class jars over 8 MiB and 3 GiB over 16 MiB, bounded by the machine's memory shared among the workers. Vineflower and Procyon spent their whole time limit collecting garbage on a large Android app in 1 GiB.
+- The source files an engine had written when it reached its time limit are counted in its result.
+
 ## [0.4.0] - 2026-11-20
 
 ### Engines and selection
