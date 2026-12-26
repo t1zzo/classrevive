@@ -26,6 +26,8 @@ All JSON files are UTF-8. Unknown additive fields should be ignored by consumers
   Levels are recompilation evidence, not behavior.
 
   A result whose selected sources do not compile also has `selection/diagnostics.tsv`: the selected attempt's javac errors, one per line (file relative to `selection/sources`, line, column, `compiler.err.*` code, message), tab separated and escaped like the compiler worker's own file. They are kept out of `report.json` because messages can name target symbols.
+- `per_file_swap` (additive, when the selected sources did not compile as a whole and more than one engine ran): `proposed`, `proposed_by_engine`, `measured_apart`, both scores (`with_swaps`, `without_swaps`), `kept` and, when kept, each swapped family with its engine and its classes and bodies before and after. The files they replaced stay in `per-file-swap/`.
+- `never_worse_guard` (additive, only with an engine such as JD-Core that must not make the result worse): `engines`, `kept` (`with` or `without`), both scores and `other_run`.
 - `behavior`: `NOT_VERIFIED`.
 
 Compilation with full structural coverage is not proof of recovered implementation, malware safety or behavioral equivalence. Annotations and generics are not compared; method bodies are compared only by `round_trip`, which is static bytecode evidence, not behavior. Placeholder counts are not a readability score.

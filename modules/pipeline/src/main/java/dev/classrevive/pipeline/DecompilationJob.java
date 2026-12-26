@@ -45,12 +45,22 @@ public final class DecompilationJob {
     /** {@code memberRenames}: Phase 2BW private members renamed because their names were no Java identifiers ({@code owner#name(desc)} or {@code owner#name:desc} to new name). */
     /** {@code deobfuscation}: Phase 2DD automatic reversal of a recognized obfuscator, or null when none was recognized. */
     /** {@code stubs}: Phase 2CT inferred stubs put on the compiler's class path, or null when stubs were off (exposed by Phase 2DF). */
+    /** {@code guard}: Phase 2DP's never-worse decision as report.json records it, or null when no engine was weighed (Phase 2DV). */
+    /** {@code perFileSwap}: Phase 2DR's per-file swap of the kept selection as report.json records it, or null when it did not run. */
     public record VerifiedJob(List<EngineResult> engines, SelectionResult selection, EngineResult fallback,
                               dev.classrevive.verification.PartialRoundTrip.Result perFile, Map<String,String> caseRenames,
                               Map<String,String> memberRenames, AutoDeobfuscation.Outcome deobfuscation,
-                              dev.classrevive.bytecode.StubSynthesizer.Result stubs) {
+                              dev.classrevive.bytecode.StubSynthesizer.Result stubs, Map<String,Object> guard, Map<String,Object> perFileSwap) {
         public VerifiedJob { engines = List.copyOf(engines); caseRenames = Collections.unmodifiableMap(new TreeMap<>(caseRenames));
-            memberRenames = Collections.unmodifiableMap(new TreeMap<>(memberRenames)); }
+            memberRenames = Collections.unmodifiableMap(new TreeMap<>(memberRenames));
+            guard = guard == null ? null : Collections.unmodifiableMap(new TreeMap<>(guard));
+            perFileSwap = perFileSwap == null ? null : Collections.unmodifiableMap(new TreeMap<>(perFileSwap)); }
+        public VerifiedJob(List<EngineResult> engines, SelectionResult selection, EngineResult fallback,
+                           dev.classrevive.verification.PartialRoundTrip.Result perFile, Map<String,String> caseRenames,
+                           Map<String,String> memberRenames, AutoDeobfuscation.Outcome deobfuscation,
+                           dev.classrevive.bytecode.StubSynthesizer.Result stubs) {
+            this(engines, selection, fallback, perFile, caseRenames, memberRenames, deobfuscation, stubs, null, null);
+        }
         public VerifiedJob(List<EngineResult> engines, SelectionResult selection, EngineResult fallback,
                            dev.classrevive.verification.PartialRoundTrip.Result perFile, Map<String,String> caseRenames,
                            Map<String,String> memberRenames, AutoDeobfuscation.Outcome deobfuscation) {
@@ -123,17 +133,38 @@ public final class DecompilationJob {
         var guarded = engines.stream().filter(DecompilerEngine::neverWorse).map(DecompilerEngine::id).filter(candidates::containsKey).toList();
         Measured measured;
         String guardText = "";
+        Map<String,Object> guardJson = null;
         if (!guarded.isEmpty() && candidates.size() > guarded.size()) {
             Path guard = Files.createDirectory(output.resolve(NeverWorse.DIRECTORY));
             var without = new TreeMap<>(candidates); guarded.forEach(without::remove);
-            var base = measure(without, guard.resolve(NeverWorse.WITHOUT), originals, timeout, dependencies, sourceRepair, stubBacked, output, false);
-            var full = measure(candidates, guard.resolve(NeverWorse.WITH), originals, timeout, dependencies, sourceRepair, stubBacked, output, true);
+            // Phase 2DU: the two selections are independent (each writes only under its own folder), so they run at once;
+            // ProcessRunner keeps their worker JVMs together within WorkerConcurrency's limit.
+            var classpath = dependencies; var jobOutput = output;
+            Measured base, full;
+            try (var executor = Executors.newFixedThreadPool(2)) {
+                Future<Measured> baseTask = executor.submit(() -> measure(without, guard.resolve(NeverWorse.WITHOUT), originals, timeout,
+                    classpath, sourceRepair, stubBacked, jobOutput, false));
+                Future<Measured> fullTask = executor.submit(() -> measure(candidates, guard.resolve(NeverWorse.WITH), originals, timeout,
+                    classpath, sourceRepair, stubBacked, jobOutput, true));
+                try { base = baseTask.get(); full = fullTask.get(); }
+                catch (ExecutionException error) {
+                    baseTask.cancel(true); fullTask.cancel(true);
+                    if (error.getCause() instanceof IOException io) throw io;
+                    if (error.getCause() instanceof RuntimeException runtime) throw runtime;
+                    throw new IOException("Never-worse guard failed", error.getCause());
+                } catch (InterruptedException error) {
+                    baseTask.cancel(true); fullTask.cancel(true);
+                    throw error;
+                }
+            }
             var decision = NeverWorse.decide(guarded, NeverWorse.score(full.selection(), full.perFile()), NeverWorse.score(base.selection(), base.perFile()));
             Path kept = guard.resolve(decision.keptWith() ? NeverWorse.WITH : NeverWorse.WITHOUT);
             Files.move(kept.resolve("selection"), output.resolve("selection"));
             if (Files.isDirectory(kept.resolve("per-file"), LinkOption.NOFOLLOW_LINKS)) Files.move(kept.resolve("per-file"), output.resolve("per-file"));
+            if (Files.isDirectory(kept.resolve(PerFileSwap.DIRECTORY), LinkOption.NOFOLLOW_LINKS))
+                Files.move(kept.resolve(PerFileSwap.DIRECTORY), output.resolve(PerFileSwap.DIRECTORY));
             measured = decision.keptWith() ? full : base;
-            guardText = decision.text();
+            guardText = decision.text(); guardJson = decision.json();
             Files.writeString(guard.resolve(NeverWorse.FILE), guardText, StandardCharsets.UTF_8);
             Path selectionText = output.resolve("selection").resolve("selection.txt");
             if (Files.isRegularFile(selectionText, LinkOption.NOFOLLOW_LINKS))
@@ -190,8 +221,9 @@ public final class DecompilationJob {
                 + " inferred stub class(es) for missing libraries, not the real ones (stubs/stubs.txt). The bytecode fallback is kept;"
                 + " pass the real JARs with --classpath for a faithful check." : "")
             + "\nBehavior not verified. See selection/selection.txt and selection/checks/*/engine.log.\n"
-            + (fallback == null ? "" : "Bytecode fallback: " + fallback.status() + "\n") + guardText, StandardOpenOption.APPEND);
-        var job = new VerifiedJob(results, selection, fallback, perFile, caseRenames, memberRenames, deobfuscation, stubResult);
+            + (fallback == null ? "" : "Bytecode fallback: " + fallback.status() + "\n") + measured.swapText() + guardText, StandardOpenOption.APPEND);
+        var job = new VerifiedJob(results, selection, fallback, perFile, caseRenames, memberRenames, deobfuscation, stubResult, guardJson,
+            measured.swapJson());
         Path snapshot = Files.exists(output.resolve("input.jar")) ? output.resolve("input.jar") : output.resolve("input.class");
         var originalInventory = new InventoryReader().inspect(snapshot, Limits.defaults());
         if (!originalInventory.successful()) throw new IOException("Snapshot inventory failed before reporting");
@@ -224,7 +256,9 @@ public final class DecompilationJob {
         return job;
     }
     /** Phase 2DP: one selection and, when it did not compile as a whole, its per-file round trip (Phase 2BP). */
-    private record Measured(SelectionResult selection, dev.classrevive.verification.PartialRoundTrip.Result perFile) {}
+    /** {@code swapText}, {@code swapJson}: the Phase 2DR per-file swap's record, empty and null when the stage did not run. */
+    private record Measured(SelectionResult selection, dev.classrevive.verification.PartialRoundTrip.Result perFile, String swapText,
+                            Map<String,Object> swapJson) {}
 
     /**
      * Selects among {@code candidates} into {@code root}/selection and measures the result file by file into
@@ -242,13 +276,21 @@ public final class DecompilationJob {
         selection = selection.withStubBacked(stubBacked);
         // Phase 2BP: a candidate that does not compile as a whole is still measured file by file against the originals.
         dev.classrevive.verification.PartialRoundTrip.Result perFile = null;
+        String swapText = "";
+        Map<String,Object> swapJson = null;
         Path selected = root.resolve("selection").resolve("sources");
         if (selection.verification().status() != dev.classrevive.verification.VerificationResult.Status.COMPILED && Files.isDirectory(selected)) {
             if (last) listener.stage(JobListener.Stage.PER_FILE);
             perFile = new dev.classrevive.verification.PartialRoundTrip().measure(selected, root.resolve("per-file"), originals, timeout,
                 dependencies, classes);
+            // Phase 2DR: families whose version in another engine compiles on its own and recovers more, kept only when no
+            // measure gets worse.
+            if (perFile != null && candidates.size() > 1) {
+                var swap = PerFileSwap.apply(selection, perFile, candidates, root, originals, timeout, dependencies, classes, stubBacked);
+                selection = swap.selection(); perFile = swap.perFile(); swapText = swap.text(); swapJson = swap.json();
+            }
         }
-        return new Measured(selection, perFile);
+        return new Measured(selection, perFile, swapText, swapJson);
     }
     /** Phase 2CY: the targetSdkVersion the decoded manifest recorded in input-origin/identification.json, or null. */
     private static Integer targetSdk(Path output) {

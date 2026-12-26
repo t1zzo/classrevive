@@ -254,9 +254,15 @@ public final class SourceSelector {
         // the fewest errors, so the selection grew from it and ended with 99 files. Every file another engine supplies
         // is filled in, in the nesting form the mix already holds (Phase 2BX), preferring a top-level form for a family
         // the mix lacks.
+        // Phase 2DQ: a version javac stopped on while parsing ranks after every other version, including one javac never
+        // reached (a large obfuscated jar with JD-Core: Procyon's `synthetic class X$1` ranked ahead of CFR's and Vineflower's parsing versions,
+        // whose trees stopped at the error cap). And the fill never makes a mix that parsed stop at parsing: such fills are
+        // left out again and the mix is verified once more, since a parse error hides every other file's errors and skips
+        // source repair (on that jar: 8 switch-map holders cost 93 compiling classes and 967 bodies).
         if (alternatives.size() > 1) {
             var files = new TreeMap<>(best.files); var origins = new TreeMap<>(best.origins);
             int filled = 0, missing = 0, completed = 0;
+            var takes = new ArrayList<Take>();
             var absent = new TreeSet<String>();
             blanks.values().forEach(absent::addAll);
             var elsewhere = new TreeSet<String>();
@@ -271,11 +277,12 @@ public final class SourceSelector {
                 String pick = null; long rank = Long.MAX_VALUE;
                 for (var alternative : preference.order(file, alternatives)) {
                     if (blank ? !supplies(files, alternative.getValue(), file) : !completes(files, alternatives, alternative.getValue(), file)) continue;
-                    var result = engineResults.get(alternative.getKey());
-                    long value = fileErrors(result, file) * 2L + (result.syntaxErrors() > 0 ? 1 : 0);
+                    long value = fillRank(engineResults.get(alternative.getKey()), file);
                     if (value < rank) { rank = value; pick = alternative.getKey(); }
                 }
-                boolean taken = pick != null && take(files, origins, alternatives.get(pick), pick, file) != null;
+                var take = pick == null ? null : take(files, origins, alternatives.get(pick), pick, file);
+                boolean taken = take != null;
+                if (taken) takes.add(take);
                 if (blank) { if (taken) filled++; else missing++; }
                 else if (taken) completed++;
             }
@@ -291,8 +298,27 @@ public final class SourceSelector {
                 copy(files, sources);
                 var result = verifier.verify(sources, checks.resolve("attempt-" + attempts++), originals, timeout, dependencies, originalClasses);
                 interrupted();
-                best = new Candidate("filled", files, origins, result, List.of());
-                append(report, best, tried);
+                var candidate = new Candidate("filled", files, origins, result, List.of());
+                append(report, candidate, tried);
+                if (result.syntaxErrors() == 0 || best.verification.syntaxErrors() > 0) best = candidate;
+                else {
+                    var failing = new ArrayList<Take>();
+                    for (var take : takes) if (take.keys().stream().anyMatch(result.fileErrors()::containsKey)) failing.add(take);
+                    var kept = new TreeMap<>(files); var keptOrigins = new TreeMap<>(origins);
+                    for (var take : failing.reversed()) take.undo(kept, keptOrigins);
+                    report.append("  stopped javac while parsing although ").append(best.id).append(" parsed: ").append(failing.size())
+                        .append(" fill(s) javac stopped on left out again (Phase 2DQ)\n");
+                    if (failing.size() < takes.size()) {
+                        Path again = Files.createDirectory(output.resolve("filled-2"));
+                        copy(kept, again);
+                        var second = verifier.verify(again, checks.resolve("attempt-" + attempts++), originals, timeout, dependencies, originalClasses);
+                        interrupted();
+                        var retried = new Candidate("filled-2", kept, keptOrigins, second, List.of());
+                        append(report, retried, tried);
+                        if (second.syntaxErrors() == 0) best = retried;
+                        else report.append("  filled-2 does not parse either; the selection keeps ").append(best.id).append('\n');
+                    } else report.append("  no fill left; the selection keeps ").append(best.id).append('\n');
+                }
             }
         }
         // Bounded source repair: javac's own diagnostics on the best candidate that parsed but did not compile drive
@@ -915,6 +941,18 @@ public final class SourceSelector {
     static final int JAVAC_ERROR_CAP = CompilerWorker.MAX_ERRORS;
     /** Ranked above every count javac reported: the file was never reached. */
     private static final long UNREPORTED = 100_000;
+    /** Ranked after every other fill rank: javac stopped on this version while parsing (Phase 2DQ). */
+    private static final long PARSE_FAILS = 1_000_000;
+    /**
+     * Phase 2BY/2DQ: how the fill ranks an engine's version of a file, lowest first. A version javac stopped on while
+     * parsing (its engine's compilation has syntax errors, so every error it reported is a parse error, and this file has
+     * one) ranks after every other version, including one javac never reached: a known parse error stops the whole mix
+     * at parsing, an unchecked version may not. Otherwise: the file's errors, then whether its tree parsed.
+     */
+    static long fillRank(VerificationResult result, String file) {
+        if (result.syntaxErrors() > 0 && result.fileErrors().getOrDefault(file, 0) > 0) return PARSE_FAILS + result.fileErrors().get(file);
+        return fileErrors(result, file) * 2L + (result.syntaxErrors() > 0 ? 1 : 0);
+    }
     /**
      * Phase 2BY: a file's errors in an engine's own compilation. A file javac did not report is clean only when the
      * compilation reported all its errors; once it stopped at the cap, the file is unknown and ranks after every reported

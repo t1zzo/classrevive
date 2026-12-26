@@ -8,6 +8,13 @@ import java.util.concurrent.*;
 import static dev.classrevive.engine.EngineResult.Status.*;
 
 public final class ProcessRunner {
+    /**
+     * Phase 2DU: worker JVMs running at once in this JVM, whatever started them. Each pool already used at most
+     * {@link WorkerConcurrency#limit()} threads, but two selections at once (the never-worse guard) would run two pools;
+     * this keeps the total, and so the memory bound, at the limit. Waiting for a slot is not counted against a worker's
+     * timeout or elapsed time.
+     */
+    private static final Semaphore WORKERS = new Semaphore(WorkerConcurrency.limit(), true);
     public EngineResult run(DecompilerEngine engine, Path input, Path directory, Duration timeout) {
         return run(engine, input, directory, timeout, "sources", ".java");
     }
@@ -44,6 +51,16 @@ public final class ProcessRunner {
     }
     private EngineResult run(DecompilerEngine engine, Path input, Path directory, Duration timeout, String folder, String suffix) {
         if (timeout.isNegative() || timeout.isZero()) throw new IllegalArgumentException("Timeout must be positive");
+        try { WORKERS.acquire(); }
+        catch (InterruptedException error) {
+            Thread.currentThread().interrupt();
+            return new EngineResult(engine.id(), engine.version(), CANCELLED, -1, 0, 0, "Worker interrupted before it started",
+                EngineResult.DiagnosticCode.CANCELLED);
+        }
+        try { return runWorker(engine, input, directory, timeout, folder, suffix); }
+        finally { WORKERS.release(); }
+    }
+    private EngineResult runWorker(DecompilerEngine engine, Path input, Path directory, Duration timeout, String folder, String suffix) {
         long start = System.nanoTime();
         Process process = null;
         Thread drain = null;

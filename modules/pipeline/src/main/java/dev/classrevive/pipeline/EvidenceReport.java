@@ -233,6 +233,9 @@ public final class EvidenceReport {
         if (deobfuscation != null) data.put("deobfuscation", deobfuscation);
         if (inferredNames != null) data.put("inferred_names", inferredNames);
         if (dependencyCopies != null) data.put("dependency_copies_removed", dependencyCopies);
+        // Phase 2DV: the never-worse guard (2DP) and the per-file swap (2DR), as selection.txt records them in prose.
+        if (job.guard() != null) data.put("never_worse_guard", job.guard());
+        if (job.perFileSwap() != null) data.put("per_file_swap", job.perFileSwap());
         write(output.resolve("report.json"), data);
     }
 }

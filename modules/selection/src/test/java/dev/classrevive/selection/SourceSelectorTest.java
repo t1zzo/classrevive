@@ -525,6 +525,48 @@ class SourceSelectorTest {
             for (var file : files.toList()) assertTrue(Files.size(file) > 0, file.toString());
         }
     }
+    @Test void aFillJavacStopsOnWhileParsingIsLeftOutWhenTheMixParsed() throws Exception {
+        // Phase 2DQ, like a large obfuscated jar with JD-Core: the tree the selection grew from parses but left Y, Z and the holder H empty.
+        // CFR's Y and Z are fine, but its H stops javac while parsing; filled in, it would hide every other error and skip
+        // source repair. The fill keeps Y and Z and leaves H out again.
+        var procyonFiles = new HashMap<>(Map.of("A.java", "public class A { Y y; Z z; }", "Y.java", "", "Z.java", "/* class Z failed */",
+            "H.java", ""));
+        var cfrFiles = new HashMap<>(Map.of("A.java", "public class A { broken }", "Y.java", "public class Y {}", "Z.java", "public class Z { int v = 1; }",
+            "H.java", "synthetic class H { }"));
+        var originals = new ArrayList<>(List.of(info("A"), info("Y"), info("Z")));
+        for (int i = 0; i < 9; i++) {
+            String name = "F0" + i; originals.add(info(name));
+            procyonFiles.put(name + ".java", "public class " + name + " {}");
+            cfrFiles.put(name + ".java", "public class " + name + " { /* cfr */ }");
+        }
+        var result = new SourceSelector().select(Map.of("cfr", tree("cfr", cfrFiles), "procyon", tree("procyon", procyonFiles)),
+            dir.resolve("selection"), originals, Duration.ofSeconds(60));
+        String report = Files.readString(dir.resolve("selection/selection.txt"));
+        assertTrue(result.verification().complete(), report);
+        assertEquals("filled-2", result.candidate(), report);
+        assertEquals("cfr", result.provenance().get("Y.java"), report);
+        assertEquals("cfr", result.provenance().get("Z.java"), report);
+        assertFalse(result.provenance().containsKey("H.java"), report);
+        assertTrue(report.contains("Files that declare no type, absent from procyon: 3 taken from another engine, 0 declared by no engine"), report);
+        assertTrue(report.contains("  stopped javac while parsing although procyon parsed: 1 fill(s) javac stopped on left out again (Phase 2DQ)"), report);
+        var filled = result.tried().stream().filter(attempt -> attempt.id().equals("filled")).findFirst().orElseThrow();
+        assertTrue(filled.verification().syntaxErrors() > 0, report);
+    }
+    @Test void aVersionJavacStoppedOnWhileParsingIsFilledInLast() {
+        // Phase 2DQ, a large obfuscated jar with JD-Core: Procyon's `synthetic class X$1` has a reported parse error; CFR's tree stopped at
+        // javac's cap before reaching its version, which parses. The unchecked version is filled in first.
+        var procyon = new VerificationResult(VerificationResult.Status.COMPILE_FAILED, 13, 0, 1, 0, "",
+            List.of(), List.of(), 13, Map.of("X$1.java", 1, "Other.java", 12));
+        var cfr = new VerificationResult(VerificationResult.Status.COMPILE_FAILED, SourceSelector.JAVAC_ERROR_CAP, 0, 1, 0, "",
+            List.of(), List.of(), SourceSelector.JAVAC_ERROR_CAP, Map.of("A.java", 1000));
+        var parsed = new VerificationResult(VerificationResult.Status.COMPILE_FAILED, 30, 0, 1, 0, "",
+            List.of(), List.of(), 0, Map.of("X$1.java", 3));
+        assertTrue(SourceSelector.fillRank(procyon, "X$1.java") > SourceSelector.fillRank(cfr, "X$1.java"));
+        assertTrue(SourceSelector.fillRank(cfr, "X$1.java") > SourceSelector.fillRank(parsed, "X$1.java"));
+        // Otherwise unchanged (Phase 2BY): an unreported file of a tree under the cap, and attribution errors, as before.
+        assertEquals(1, SourceSelector.fillRank(procyon, "Y.java"));
+        assertEquals(6, SourceSelector.fillRank(parsed, "X$1.java"));
+    }
     @Test void classesMissingFromATruncatedEngineTreeAreFilledInFromAnotherEngine() throws Exception {
         // Phase 2CK: Procyon timed out after A.java, nine F files and an empty Y.java, so the selection grows from its
         // few files. CFR wrote every class; its F files differ only in a comment, so the single-file hybrids spend their
