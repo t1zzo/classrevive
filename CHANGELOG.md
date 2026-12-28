@@ -2,6 +2,12 @@
 
 All notable changes to ClassRevive are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/). Before 1.0.0, minor versions may change command options and report fields; report schema changes stay additive within `schema_version` 1.
 
+## [Unreleased]
+
+### Performance
+
+- The per-file swap compiles the engines' versions at once, within the job's worker limit, instead of one engine after the other. It chooses the same versions; the step is shorter when the machine has processors free.
+
 ## [0.5.0] - 2026-12-26
 
 ### Inputs
