@@ -204,6 +204,7 @@ Os jars passados assim só são lidos pelo compilador durante a conferência. El
 | `classrevive inspect arquivo.jar` | mostra o que tem dentro (cada classe e a versão do Java para a qual foi feita), sem descompilar |
 | `classrevive identify arquivo.exe` | diz o que é um arquivo e se ele tem Java dentro |
 | `classrevive diagnose arquivo.jar` | triagem estática: técnicas de ofuscação, reflexão, carregamento de classes, criptografia |
+| `classrevive mcp` | deixa um agente de IA descompilar, buscar e ler programas para você ([como configurar](mcp.md), em inglês) |
 | `classrevive engines` | lista os descompiladores e as versões |
 | `classrevive --help` | lista todos os comandos; `classrevive help <comando>` explica um deles |
 

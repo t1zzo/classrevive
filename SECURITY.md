@@ -4,11 +4,11 @@ ClassRevive reads untrusted bytecode by design. This page explains which version
 
 ## Supported versions
 
-ClassRevive is pre-1.0. Security fixes go into the latest release only.
+Security fixes go into the latest release only.
 
 | Version | Supported |
 |---|---|
-| Latest 0.x release | Yes |
+| Latest 1.x release | Yes |
 | Older releases | No; please upgrade |
 | Unreleased development builds | Best effort |
 

@@ -113,6 +113,7 @@ class McpServerTest {
     @Test void anAgentDecompilesReadsAndProvesARepair() throws Exception {
         Path jar = jar(); start(List.of(directory));
         has(tool("identify", "path", jar.toString()), "decompile can take this file", "Obfuscation:");
+        has(tool("identify", "path", directory.resolve("classes").toString()), "folder of class files", "decompile can take this file"); has(tool(true, "identify", "path", directory.toString()), "not one program");
         String done = tool("decompile", "path", jar.toString(), "engines", "cfr", "wait_seconds", 150);
         has(done, "job-1 done", "Compiles as a whole: yes", "Classes with main: demo.Main", "demo 3");
         String result = done.lines().filter(line -> line.startsWith("result: ")).findFirst().orElseThrow().substring(8);

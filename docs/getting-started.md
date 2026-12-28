@@ -217,6 +217,7 @@ It is found by itself in the usual install folders, or through `JAVA_HOME`. To c
 | `classrevive inspect file.jar` | list what is inside (each class and the Java version it targets) without decompiling |
 | `classrevive identify file.exe` | say what a file is and whether it holds Java |
 | `classrevive diagnose file.jar` | static triage: obfuscation techniques, reflection, class loading, crypto |
+| `classrevive mcp` | let an AI agent decompile, search and read programs for you ([setup](mcp.md)) |
 | `classrevive engines` | list the decompilers and their versions |
 | `classrevive --help` | list every command; `classrevive help <command>` explains one |
 

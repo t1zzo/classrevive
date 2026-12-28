@@ -19,6 +19,14 @@ class CliUsabilityTest {
         return Main.run(args, new PrintStream(output), new PrintStream(errors));
     }
 
+    @Test void theAgentServerRefusesBadOptionsAndWritesOnlyMessages() {
+        assertEquals(2, run("mcp", "--root", directory.resolve("missing").toString())); assertTrue(errors.toString().contains("Not a folder"));
+        assertEquals(2, run("mcp", "--port", "1")); assertEquals(2, run("mcp", "--root")); assertEquals("", output.toString());
+        output.reset(); var before = System.out;
+        assertEquals(0, McpCommand.run(new String[] {"mcp", "--results", directory.toString()}, new ByteArrayInputStream("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}\n".getBytes()), new PrintStream(output), new PrintStream(errors)));
+        assertSame(before, System.out); assertTrue(output.toString().startsWith("{\"jsonrpc\"") && output.toString().contains(Help.VERSION) && output.toString().lines().count() == 1, output.toString());
+    }
+
     @Test void overviewListsEveryCommandGroupedWithExitCodes() {
         assertEquals(0, run());
         String text = output.toString();

@@ -50,7 +50,9 @@ What these numbers are not:
 
 ## Latest results
 
-Measured on 2026-10-29 with ClassRevive 0.1.0-dev, the pre-release source tree that became the first public version, on Windows 11 (amd64) with Eclipse Adoptium JDK 21.0.12. All four engines: CFR 0.152, Vineflower 1.11.1, Procyon 0.6.0 and JADX 1.5.3.
+Measured on 2026-12-28 with ClassRevive 1.0.0 on Windows 11 (amd64) with Eclipse Adoptium JDK 21.0.12.1. All four engines: CFR 0.152, Vineflower 1.11.1, Procyon 0.6.0 and JADX 1.5.3.
+
+On these ordinary, unobfuscated libraries the result is close to the previous measurement on this page (0.1.0-dev, 2026-10-29): whole libraries are unchanged, and per-file credit on `holdout2` went from 35,899 to 35,972 bodies. Most of the recovery work since then is about obfuscated programs, other inputs and Kotlin, which these two sets do not contain.
 
 ### holdout
 
@@ -102,22 +104,22 @@ Combined selection, per library, then each engine alone:
 | vineflower | 1/13 | 552/38445 (1.4%) | 31408/38445 (81.6%) |
 | procyon | 0/13 | 0/38445 (0.0%) | 17864/38445 (46.4%) |
 | jadx | 0/13 | 0/38445 (0.0%) | 19955/38445 (51.9%) |
-| combined | 5/13 | 8774/38445 (22.8%) | 35899/38445 (93.3%) |
+| combined | 5/13 | 8774/38445 (22.8%) | 35972/38445 (93.5%) |
 
 For the eight libraries that do not compile as a whole, per-file credit (each file compiled alone against the original classes) recovers:
 
 | Library | javac errors | Bodies with per-file credit |
 |---|---:|---:|
-| caffeine-3.1.8 | 33 | 5,931/6,608 (89.7%) |
+| caffeine-3.1.8 | 33 | 5,938/6,608 (89.8%) |
 | commons-lang3-3.17.0 | 3 | 4,144/4,616 (89.7%) |
 | jackson-databind-2.17.3 | 5 | 8,304/8,545 (97.1%) |
-| jenetics-8.1.0 | 19 | 2,199/2,605 (84.4%) |
-| joda-time-2.13.0 | 3 | 3,848/4,128 (93.2%) |
-| json-2024.11.20 | 6 | 486/631 (77.0%) |
-| jsoup-1.18.3 | 1 | 1,887/2,105 (89.6%) |
+| jenetics-8.1.0 | 19 | 2,257/2,605 (86.6%) |
+| joda-time-2.13.0 | 3 | 3,853/4,128 (93.3%) |
+| json-2024.11.20 | 6 | 487/631 (77.1%) |
+| jsoup-1.18.3 | 1 | 1,889/2,105 (89.7%) |
 | resilience4j-core-2.2.0 | 1 | 326/342 (95.3%) |
 
-The most frequent javac error left in the selected sources is `compiler.err.prob.found.req` (incompatible types); `failures/` in the run folder groups every case by signature. Three engine runs failed outright and are counted as failures: JADX on caffeine, and Procyon on jenetics and on mccue json; the other engines still ran for those libraries. This run was interrupted once and resumed with `-PscoreboardResume`; 29 of its 65 rows come from before the interruption, measured on the same tree.
+The most frequent javac error left in the selected sources is `compiler.err.prob.found.req` (incompatible types); `failures/` in the run folder groups every case by signature. Three engine runs failed outright and are counted as failures: JADX on caffeine, and Procyon on jenetics and on mccue json; the other engines still ran for those libraries.
 
 ### dev
 

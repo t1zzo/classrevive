@@ -1,6 +1,6 @@
 # Preparing a release
 
-No public release is claimed until a maintainer publishes one. Current artifacts are development builds.
+A version is released only when a maintainer publishes it on the releases page. Any other artifact is a development build. From 1.0.0 on, versions follow the stability promise at the top of the [changelog](../CHANGELOG.md).
 
 1. Use a clean checkout and JDK 21. Run `gradlew clean build benchmarkFixtures :cli:installDist` (use `./gradlew` on Unix).
 2. Run the installed CLI's `benchmark build/benchmark-corpus --output build/release-benchmark --engines all`.

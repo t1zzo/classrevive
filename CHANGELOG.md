@@ -1,8 +1,12 @@
 # Changelog
 
-All notable changes to ClassRevive are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/). Before 1.0.0, minor versions may change command options and report fields; report schema changes stay additive within `schema_version` 1.
+All notable changes to ClassRevive are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/). From 1.0.0 on, command names and options, the layout of result folders and `schema_version` 1 of the reports change only in ways that keep existing scripts working until 2.0.0. The pass API, the sandbox, the behavior protocol and the failure lab are experimental and may change in any version.
 
 ## [Unreleased]
+
+## [1.0.0] - 2026-12-28
+
+The first stable release.
 
 ### AI agents
 
@@ -19,10 +23,7 @@ All notable changes to ClassRevive are listed here. The format follows [Keep a C
 - New formats: `.ear` (the classes of its modules together, their libraries on the class path), `.aar`, `.tar`, `.tar.gz` and gzipped files, and the `lib/modules` file of a runtime image made by jlink or jpackage (the program's own modules, read without loading anything from the image).
 - A zip whose classes sit below a folder that is not their package, such as a zipped build folder, is read by the classes' own names.
 - A jar that carries its libraries as nested jars (Fabric and Forge mods, Eclipse's "jar in jar") gives them to the verifier, so its sources are checked against the real libraries.
-
-### Performance
-
-- The per-file swap compiles the engines' versions at once, within the job's worker limit, instead of one engine after the other. It chooses the same versions; the step is shorter when the machine has processors free.
+- `.jar` files that hold other jars are identified before they are decompiled, so their results now have an `input-origin` folder.
 
 ### Recovery
 
@@ -30,6 +31,14 @@ All notable changes to ClassRevive are listed here. The format follows [Keep a C
 - Private members used across nested classes that an obfuscator split into separate files, and synthetic members the compiler hides (Kotlin's default arguments), no longer keep files from compiling.
 - Two known gaps in engine output are closed when the class file proves what is missing: Kotlin 1.9 enums, whose entry list named an array the engines drop, and JADX lambdas that capture `this`. The corrected copies are in `engine-fixes/`; the engines' own output stays as written.
 - A jar with a `package-info` class and class names that differ only in letter case is decompiled; before, the job stopped.
+
+### Performance
+
+- The per-file swap compiles the engines' versions at once, within the job's worker limit, instead of one engine after the other. It chooses the same versions; the step is shorter when the machine has processors free.
+
+### Documentation
+
+- The README is rewritten in all five languages, with the benchmark measured again on this version.
 
 ## [0.5.0] - 2026-12-26
 
