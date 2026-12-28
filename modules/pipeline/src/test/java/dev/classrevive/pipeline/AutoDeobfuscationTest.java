@@ -102,6 +102,51 @@ class AutoDeobfuscationTest {
         assertEquals(Optional.empty(), AutoDeobfuscation.candidate(new ObfuscatorClassifier.Result("NONE", List.of())));
     }
 
+    /** A string decoder no rule names, keyed by its caller: the generic pass evaluates it and the sources show the text. */
+    @Test void anUnidentifiedObfuscatorGoesToTheGenericPass() throws Exception {
+        var calls = new StringBuilder();
+        for (String text : List.of("jdbc:h2:mem:orders", "select id from orders", "Content-Type", "application/json")) {
+            String key = "rundemo.Main"; var hidden = new StringBuilder();
+            for (int i = 0; i < text.length(); i++) hidden.append(String.format("\\u%04x", text.charAt(i) ^ key.charAt(i % key.length()) ^ 0x1A5));
+            calls.append(calls.isEmpty() ? "" : " + ").append("a.a(\"").append(hidden).append("\")");
+        }
+        Path source = Files.createDirectories(directory.resolve("src")), classes = Files.createDirectories(directory.resolve("classes"));
+        Path main = Files.writeString(source.resolve("Main.java"), "package demo; public class Main { public static String run() { return " + calls + "; } }");
+        Path decoder = Files.writeString(source.resolve("a.java"), "package demo; class a { static String a(String s) { StackTraceElement t = new Throwable().getStackTrace()[1];"
+            + " String k = t.getMethodName() + t.getClassName(); char[] c = s.toCharArray(); for (int i = 0; i < c.length; i++) c[i] = (char) (c[i] ^ k.charAt(i % k.length()) ^ 0x1A5);"
+            + " return new String(c); } }");
+        assertEquals(0, javax.tools.ToolProvider.getSystemJavaCompiler().run(null, null, null, "--release", "17", "-d", classes.toString(), main.toString(), decoder.toString()));
+        Path input = directory.resolve("app.jar");
+        try (var jar = new java.util.jar.JarOutputStream(Files.newOutputStream(input))) {
+            for (String name : List.of("demo/Main.class", "demo/a.class")) { jar.putNextEntry(new java.util.jar.JarEntry(name)); jar.write(Files.readAllBytes(classes.resolve(name))); }
+        }
+        Path output = directory.resolve("generic");
+        var outcome = new DecompilationJob().runVerified(input, output, cfr(), Duration.ofSeconds(120)).deobfuscation();
+        assertNotNull(outcome, Files.readString(output.resolve("report.txt")));
+        assertEquals("generic", outcome.pass());
+        assertEquals(AutoDeobfuscation.Status.APPLIED, outcome.status(), outcome.reason());
+        assertEquals(4, outcome.counts().get("strings decrypted"));
+        assertTrue(AutoDeobfuscation.headline(outcome).contains("generic reversal applied, 4 strings decrypted"), AutoDeobfuscation.headline(outcome));
+        try (var files = Files.walk(output)) {
+            assertTrue(files.filter(f -> f.endsWith("Main.java")).anyMatch(f -> { try { return Files.readString(f).contains("select id from orders"); } catch (java.io.IOException e) { return false; } }));
+        }
+    }
+
+    @Test void theGenericPassNeedsAnEncryptedValueOrAHiddenCall() {
+        var technique = dev.classrevive.bytecode.ObfuscationProfile.Technique.STRING_ENCRYPTION;
+        var encrypted = new dev.classrevive.bytecode.ObfuscationProfile(3, 0, Map.of(technique, new dev.classrevive.bytecode.ObfuscationProfile.Count(1, 9, List.of())), Map.of());
+        var renamed = new dev.classrevive.bytecode.ObfuscationProfile(3, 0, Map.of(dev.classrevive.bytecode.ObfuscationProfile.Technique.SHORT_NAMES,
+            new dev.classrevive.bytecode.ObfuscationProfile.Count(3, 3, List.of())), Map.of());
+        var none = new ObfuscatorClassifier.Result("UNKNOWN", List.of());
+        assertEquals("generic", AutoDeobfuscation.pass(AutoDeobfuscation.candidate(none, encrypted).orElseThrow()));
+        assertEquals(Optional.empty(), AutoDeobfuscation.candidate(none, renamed));
+        var allatori = new ObfuscatorClassifier.Hypothesis("Allatori", 85, "HIGH", List.of()); var weak = new ObfuscatorClassifier.Hypothesis("Skidfuscator", 50, "MEDIUM", List.of());
+        var skid = new ObfuscatorClassifier.Hypothesis("Skidfuscator", 90, "HIGH", List.of());
+        assertEquals("generic", AutoDeobfuscation.pass(AutoDeobfuscation.candidate(new ObfuscatorClassifier.Result("SUGGESTED", List.of(allatori)), encrypted).orElseThrow()));
+        assertEquals("generic", AutoDeobfuscation.pass(AutoDeobfuscation.candidate(new ObfuscatorClassifier.Result("SUGGESTED", List.of(weak)), encrypted).orElseThrow()));
+        assertEquals("skidfuscator", AutoDeobfuscation.pass(AutoDeobfuscation.candidate(new ObfuscatorClassifier.Result("SUGGESTED", List.of(skid)), encrypted).orElseThrow()));
+    }
+
     @Test void readsThePassCountsAndIgnoresListLines() throws Exception {
         Path report = directory.resolve("jar-passes.txt");
         Files.writeString(report, "Skidfuscator reversal: detected\n  strings decrypted: 12\n  strings not decrypted: 0\n"

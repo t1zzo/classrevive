@@ -4,6 +4,10 @@ All notable changes to ClassRevive are listed here. The format follows [Keep a C
 
 ## [Unreleased]
 
+### Deobfuscation
+
+- Generic reversal (`transform --passes generic`), independent of any obfuscator: string and number decoders applied to constants, tables a class initializer decodes, and `invokedynamic` sites linked by a bootstrap method of the jar are evaluated by a new bounded static interpreter and replaced by the constant, call or field access they give. Decoders keyed by the calling class and method are covered. The jar's code is never loaded or run. `decompile` applies it by itself when the diagnosis counts encrypted values or hidden calls and no dedicated reversal fits; before, those jars were only diagnosed. See `docs/generic-deobfuscation.md`.
+
 ### Inputs
 
 - A folder of class files, such as a build's `build/classes` or `target/classes`, is decompiled as one program: classes are placed by their own names, and jars found below it join the class path. A folder of jars or of loose classes is still taken file by file.

@@ -43,8 +43,9 @@ final class Help {
                                           the bundle's other jars are added to --classpath automatically.
               --engine-cache <folder>     Reuse engine outputs keyed by input and engine bytes, including runs the
                                           engine ended with an error; timeouts always run again.
-              --deobfuscate auto|off      Undo a recognized obfuscator (Skidfuscator, Aidsfuscator, Radon, Zelix KlassMaster 27) before decompiling,
-                                          when the diagnosis is HIGH confidence. Default: auto.
+              --deobfuscate auto|off      Undo a recognized obfuscator (Skidfuscator, Aidsfuscator, Radon, Zelix KlassMaster) before decompiling,
+                                          when the diagnosis is HIGH confidence; for any other one, evaluate the string,
+                                          number and call decoders that can be proved. Default: auto.
               --infer-names off|high|medium|low
                                           Guess readable names for short (obfuscated) classes, private fields/methods and
                                           locals, always marked inferred (inferred-names/). Keeps guesses down to the given
@@ -88,6 +89,7 @@ final class Help {
             string-char-at, string-decryptor; skidfuscator (first in the list) reverses Skidfuscator 2.1.0,
             aidsfuscator (first in the list) reverses Aidsfuscator 2.10.0, radon (first in the list) reverses Radon 2,
             zkm (first in the list) reverses Zelix KlassMaster 27;
+            generic (whole jar) evaluates the string, number and invokedynamic decoders of any obfuscator, statically;
             control-flow (whole jar, after them) decides opaque predicates, unflattens dispatchers and removes
             throw-gotos and dead code, independent of the obfuscator.
             The output is checked by the JVM verifier; nothing is executed.
