@@ -2,6 +2,7 @@ package dev.classrevive.bytecode;
 
 import java.io.*;
 import org.objectweb.asm.ClassReader;
+import org.objectweb.asm.util.Printer;
 import org.objectweb.asm.util.TraceClassVisitor;
 
 /**
@@ -20,6 +21,14 @@ public final class ClassText {
             throw new IOException("ASM cannot read this class: " + malformed, malformed);
         }
         return text.toString();
+    }
+
+    /** {@code text} with the opcode numbers of a normalized instruction list ({@code op104}) as mnemonics ({@code imul}). */
+    public static String mnemonics(String text) {
+        return java.util.regex.Pattern.compile("\\bop(\\d{1,3})\\b").matcher(text).replaceAll(match -> {
+            int opcode = Integer.parseInt(match.group(1));
+            return opcode < Printer.OPCODES.length && !Printer.OPCODES[opcode].isEmpty() ? Printer.OPCODES[opcode].toLowerCase(java.util.Locale.ROOT) : match.group();
+        });
     }
 
     /** Stops copying at the limit and appends one truncation note; writing past it is ignored. */

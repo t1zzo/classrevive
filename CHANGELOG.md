@@ -4,6 +4,11 @@ All notable changes to ClassRevive are listed here. The format follows [Keep a C
 
 ## [Unreleased]
 
+### AI agents
+
+- `classrevive mcp` serves AI agents over the Model Context Protocol: 16 tools to identify, decompile, search and read a program, follow its calls, and rename its classes, plus three ready-made tasks. It speaks the stateless 2026-07-28 version of the protocol and the earlier ones, works on the same result folders as the command line and the desktop application, and can be limited to given folders with `--root`. Setup in `docs/mcp.md`.
+- `check_source`, one of those tools, proves a repair: a new version of a class is compiled against the program's other original classes and each method is compared with the original bytecode.
+
 ### Performance
 
 - The per-file swap compiles the engines' versions at once, within the job's worker limit, instead of one engine after the other. It chooses the same versions; the step is shorter when the machine has processors free.
