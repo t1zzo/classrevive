@@ -28,7 +28,8 @@ The build has 17 Gradle modules under `modules/`. Arrows point to what a module 
 | `pipeline` | The jobs: decompile, diagnose, transform, rename, benchmark, failure lab, reference comparison; input identification, native triage, reports and project export → everything above |
 | `workbench` | Application layer shared by the front ends: decompile service, engine registry, result index, obfuscation check, reversal, native triage → `pipeline` |
 | `gui` | Desktop application (Swing, FlatLaf, RSyntaxTextArea) → `workbench` |
-| `cli` | The `classrevive` command line and the distribution (`installDist`, `distZip`, launchers `classrevive` and `classrevive-gui`) → `pipeline`, `workbench`, `gui` |
+| `mcp` | Model Context Protocol server for AI agents: protocol, tools, job queue; no SDK → `workbench`, `bytecode` |
+| `cli` | The `classrevive` command line and the distribution (`installDist`, `distZip`, launchers `classrevive` and `classrevive-gui`) → `pipeline`, `workbench`, `gui`, `mcp` |
 
 ## Worker isolation
 

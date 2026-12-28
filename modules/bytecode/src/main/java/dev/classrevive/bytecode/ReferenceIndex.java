@@ -332,6 +332,8 @@ public final class ReferenceIndex {
     // ----- queries -------------------------------------------------------------------------------------------------
 
     public Stats stats() { return stats; }
+    /** Every class and member the bytecode refers to, the jar's own and its libraries'. */
+    public Set<Ref> targets() { return Collections.unmodifiableSet(byTarget.keySet()); }
     public Map<String,ClassDecl> classes() { return classes; }
     public Optional<ClassDecl> declaration(String className) { return Optional.ofNullable(classes.get(className)); }
 

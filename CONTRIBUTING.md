@@ -40,7 +40,7 @@ Every downloaded dependency is checked against `gradle/verification-metadata.xml
 
 ## Project layout
 
-The build has 17 Gradle modules under `modules/`, from the immutable `model` up to the `gui` and `cli` front ends. [ARCHITECTURE.md](ARCHITECTURE.md) describes each module, the worker JVMs, the decompile flow, selection and the transforms; read it before a non-trivial change. Report fields are documented in [docs/reports.md](docs/reports.md) and obfuscation detection in [docs/obfuscation-detection.md](docs/obfuscation-detection.md).
+The build has 18 Gradle modules under `modules/`, from the immutable `model` up to the `gui`, `mcp` and `cli` front ends. [ARCHITECTURE.md](ARCHITECTURE.md) describes each module, the worker JVMs, the decompile flow, selection and the transforms; read it before a non-trivial change. Report fields are documented in [docs/reports.md](docs/reports.md) and obfuscation detection in [docs/obfuscation-detection.md](docs/obfuscation-detection.md).
 
 ## Making a change
 

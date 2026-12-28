@@ -31,6 +31,7 @@ public final class Main {
         args = shortOptions(args);
         if (args[0].equals("gui")) return GuiCommand.start(args, err);
         if (args[0].equals("decompile")) return DecompileCommand.run(args, out, err);
+        if (args[0].equals("mcp")) return McpCommand.run(args, System.in, out, err);
         if (args[0].equals("diagnose")) return DiagnoseCommand.run(args,out,err);
         if (args[0].equals("identify")) return IdentifyCommand.run(args, out, err);
         if (args.length==1 && args[0].equals("sandbox-check")) {

@@ -151,6 +151,10 @@ The new output directory retains `input.jar` (or `input.class`), `worker/engine.
 
 Defaults: 1,000 changes and 60 seconds; limits: 1..10,000 changes and 1..3,600 seconds. Hitting the change budget means additional opportunities may remain. Exit 0 means the worker completed and output inventory/audit passed validation, including a valid no-change result. It does not prove behavioral equivalence. Exit codes 1/2/130 mean processing failure/invalid arguments/interruption. Workers have the same process limitations described below; they are not an OS sandbox.
 
+## AI agents (MCP)
+
+`classrevive mcp [--root <folder>]... [--results <folder>]` serves AI agents over the Model Context Protocol on standard input and output. An AI client starts it. Setup, tools and safety: [ClassRevive for AI agents](mcp.md).
+
 ## Rename (experimental)
 
 ```bat

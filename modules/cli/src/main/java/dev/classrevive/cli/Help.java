@@ -80,6 +80,18 @@ final class Help {
             Counts obfuscation techniques and suggests the obfuscator (never proof), and lists bootstrap sites, reflection,
             class-loading and crypto references as clues. Default output: <name>-diagnosis in the current folder.
             %s"""));
+        COMMANDS.put("mcp", new Entry("main", "Serve AI agents: decompile, search, read and prove repairs over the Model Context Protocol", """
+            Usage: classrevive mcp [--root <folder>]... [--results <folder>]
+
+            Runs a Model Context Protocol server on standard input and output. An AI client starts it; do not run it by hand.
+
+              --root <folder>     Let the tools read and write only inside this folder (repeatable). Default: no limit
+                                  beyond your own permissions.
+              --results <folder>  Where new results go when the agent names no folder. Default: ClassRevive in your
+                                  home folder.
+
+            Setup and the list of tools: docs/mcp.md. The analyzed program is never executed.
+            Exit codes: 0 the client disconnected | 1 the connection failed | 2 invalid arguments."""));
         COMMANDS.put("engines", new Entry("tools", "List the bundled decompiler engines, their pinned versions and the optional JD-Core", """
             Usage: classrevive engines"""));
         COMMANDS.put("transform", new Entry("tools", "Opt-in static simplification passes (constant folding, string decoding)", """

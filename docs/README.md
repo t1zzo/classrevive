@@ -7,6 +7,7 @@ The root [README](../README.md) gives an overview and a quick start. [ARCHITECTU
 - [Getting started](getting-started.md): install, decompile and read the result, step by step
 - [Guia para iniciantes (português)](guia-iniciante.md): the same guide in Portuguese
 - [Command-line reference](cli-reference.md): every command, option, output and limit
+- [ClassRevive for AI agents (MCP)](mcp.md): set up the server, its tools, and how a repair is proved
 - [Status: what works and what remains](status.md)
 - [Benchmarks](benchmarks.md): the scoreboard, how to run it and the latest numbers
 - [Report format](reports.md): `report.json`, `benchmark.json` and the failure-lab files
