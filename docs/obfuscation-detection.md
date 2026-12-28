@@ -62,7 +62,7 @@ Each rule adds points for its evidence and subtracts points for evidence pointin
 ## 3. Output
 
 - `diagnose`: `diagnostics.json` gains `obfuscation` (`techniques`, `indicators`, `verdict`, `suggested_obfuscator`, `hypotheses`, `summary`, `interpretation`). The readable form is in `obfuscation.txt` and on the console. The profile is built in the same sandboxed worker as the dynamic linkage scan (`obfuscation.bin`, a bounded format read strictly by the parent) and classified in the parent.
-- `decompile`: the profile of the original classes (before portable renames) is built in the parent with ASM, from the bytes read once. `report.txt` gets the readable block before the engine lines, and `report.json` gets `obfuscation`. A Skidfuscator or Aidsfuscator diagnosis with `HIGH` confidence lets `decompile --deobfuscate auto` (the default) run that reversal before the engines.
+- `decompile`: the profile of the original classes (before portable renames) is built in the parent with ASM, from the bytes read once. `report.txt` gets the readable block before the engine lines, and `report.json` gets `obfuscation`. A Skidfuscator or Aidsfuscator diagnosis with `HIGH` confidence lets `decompile --deobfuscate auto` (the default) run that reversal before the engines. Any other diagnosis that counts encrypted strings or constants or hidden calls runs the [generic reversal](generic-deobfuscation.md).
 - The desktop application shows the same summary and hypotheses in its detection view.
 
 The readable block has one line per technique and the suggestion, in this form:
@@ -85,7 +85,7 @@ Suggested obfuscator: <hypothesis> (<confidence>, <score>/100); ...
 ## 5. Limits
 
 - Every rule is a heuristic on static patterns. Obfuscators share techniques, change between versions and can be chained; a hand-written XOR helper with key parameters can look like a decryptor. Hypotheses are suggestions with their reasons, never proof.
-- Rules exist only for the tools listed above. Other tools (Radon, Branchlock, Paramorphism, ...) show up as `UNKNOWN` with their techniques counted.
+- Rules exist only for the tools listed above. Other tools (Paramorphism, ...) show up as `UNKNOWN` with their techniques counted; the [generic reversal](generic-deobfuscation.md) does not need the name.
 - Product names are used only to describe the patterns the rules look for; they belong to their owners, and ClassRevive is not affiliated with any of them.
 - Control-flow detection is cheap and local (no data-flow analysis). Opaque predicates computed through fields or arithmetic are not recognized; a flag local is followed only when every load of it feeds a test directly.
 - Decryption sites are counted, never decrypted, by the detector. Bootstraps that reach a decoder of another class are not followed.

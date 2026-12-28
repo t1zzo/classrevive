@@ -1,6 +1,7 @@
 package dev.classrevive.pipeline;
 
 import dev.classrevive.bytecode.LinkCheck;
+import dev.classrevive.bytecode.ObfuscationProfile;
 import dev.classrevive.bytecode.ObfuscatorClassifier;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -31,6 +32,11 @@ public final class AutoDeobfuscation {
         "Zelix KlassMaster", dev.classrevive.transforms.skid.ZkmReverser.ID,
         // Android dex flattening keyed by a string hash: the general control-flow pass threads its dispatchers.
         "BlackObfuscator", dev.classrevive.transforms.flow.ControlFlowPass.ID);
+    /**
+     * What no dedicated pass covers: when the profile counts encrypted strings or constants or hidden calls, whatever the
+     * obfuscator, the generic pass evaluates the decoders it can prove and leaves the rest.
+     */
+    static final String GENERIC = dev.classrevive.transforms.generic.GenericReverser.ID, UNIDENTIFIED = "unidentified";
     /** Verifier errors that mean the bytecode itself is invalid, as opposed to a class it refers to being absent. */
     static final Set<String> BYTECODE_ERRORS = Set.of("java.lang.VerifyError", "java.lang.ClassFormatError",
         "java.lang.UnsupportedClassVersionError", "java.lang.ClassCircularityError", "java.lang.IncompatibleClassChangeError",
@@ -70,9 +76,25 @@ public final class AutoDeobfuscation {
         return top.confidence().equals("HIGH") && PASSES.containsKey(top.obfuscator()) ? Optional.of(top) : Optional.empty();
     }
 
+    /**
+     * {@link #candidate(ObfuscatorClassifier.Result)}, or else the best hypothesis (or none, {@link #UNIDENTIFIED}) for the
+     * generic pass, when the profile shows something it reverses.
+     */
+    static Optional<ObfuscatorClassifier.Hypothesis> candidate(ObfuscatorClassifier.Result result, ObfuscationProfile profile) {
+        var dedicated = candidate(result);
+        if (dedicated.isPresent() || result == null || profile == null) return dedicated;
+        if (!profile.has(ObfuscationProfile.Technique.STRING_ENCRYPTION) && !profile.has(ObfuscationProfile.Technique.CONSTANT_ENCRYPTION)
+                && !profile.has(ObfuscationProfile.Technique.HIDDEN_CALLS)) return Optional.empty();
+        return Optional.of(result.hypotheses().isEmpty() ? new ObfuscatorClassifier.Hypothesis(UNIDENTIFIED, 0, "LOW", List.of()) : result.hypotheses().getFirst());
+    }
+    /** The pass for a candidate: its own only at HIGH confidence, the generic one otherwise. */
+    static String pass(ObfuscatorClassifier.Hypothesis hypothesis) {
+        return hypothesis.confidence().equals("HIGH") ? PASSES.getOrDefault(hypothesis.obfuscator(), GENERIC) : GENERIC;
+    }
+
     /** The outcome recorded when the reversal was turned off for a recognized obfuscator. */
     static Outcome off(ObfuscatorClassifier.Hypothesis hypothesis) {
-        return new Outcome(hypothesis.obfuscator(), hypothesis.score(), PASSES.get(hypothesis.obfuscator()), Status.OFF,
+        return new Outcome(hypothesis.obfuscator(), hypothesis.score(), pass(hypothesis), Status.OFF,
             "turned off (--deobfuscate off)", null, Map.of(), 0, null, null);
     }
 
@@ -82,7 +104,7 @@ public final class AutoDeobfuscation {
      */
     static Outcome run(Path output, ObfuscatorClassifier.Hypothesis hypothesis, List<Path> dependencies, Duration timeout)
             throws IOException, InterruptedException {
-        String pass = PASSES.get(hypothesis.obfuscator());
+        String pass = pass(hypothesis);
         Path input = output.resolve(INPUT), directory = output.resolve(DecompilationJob.DEOBFUSCATION_DIRECTORY);
         try {
             TransformJob.Result result;
@@ -166,10 +188,14 @@ public final class AutoDeobfuscation {
 
     /** The headline: {@code Skidfuscator detected (100/100): reversal applied, 6653 strings decrypted}. */
     public static String headline(Outcome outcome) {
-        String detected = outcome.obfuscator() + " detected (" + outcome.score() + "/100): ";
+        String detected = !outcome.pass().equals(GENERIC) ? outcome.obfuscator() + " detected (" + outcome.score() + "/100): "
+            : "Encrypted values or hidden calls detected (" + (outcome.obfuscator().equals(UNIDENTIFIED) ? "obfuscator not identified"
+                : outcome.obfuscator() + " suggested, " + outcome.score() + "/100") + "): generic ";
         return detected + switch (outcome.status()) {
             case APPLIED -> "reversal applied" + (outcome.counts().containsKey("strings decrypted")
-                ? ", " + outcome.counts().get("strings decrypted") + " strings decrypted" : "") + ", " + outcome.changes() + " method(s) rewritten";
+                ? ", " + outcome.counts().get("strings decrypted") + " strings decrypted" : "")
+                + (outcome.pass().equals(GENERIC) ? ", " + outcome.counts().getOrDefault("numbers decrypted", 0) + " numbers decrypted, "
+                    + outcome.counts().getOrDefault("hidden calls restored", 0) + " hidden calls restored" : "") + ", " + outcome.changes() + " method(s) rewritten";
             case REFUSED -> "reversal refused, " + outcome.reason() + "; the engines read the original classes";
             case FAILED -> "reversal failed, " + outcome.reason() + "; the engines read the original classes";
             case OFF -> "automatic reversal " + outcome.reason() + "; 'classrevive transform --passes " + outcome.pass() + "' applies it";
@@ -208,7 +234,7 @@ public final class AutoDeobfuscation {
     /** {@code deobfuscation} in report.json. */
     static Map<String,Object> json(Outcome outcome) {
         var data = new TreeMap<String,Object>();
-        data.put("obfuscator", outcome.obfuscator()); data.put("score", outcome.score()); data.put("confidence", "HIGH");
+        data.put("obfuscator", outcome.obfuscator()); data.put("score", outcome.score()); data.put("confidence", outcome.score() >= 70 ? "HIGH" : outcome.score() >= 45 ? "MEDIUM" : "LOW");
         data.put("pass", outcome.pass()); data.put("status", outcome.status().name()); data.put("summary", headline(outcome));
         if (outcome.reason() != null) data.put("reason", outcome.reason());
         data.put("pass_counts", new LinkedHashMap<String,Object>(outcome.counts()));
