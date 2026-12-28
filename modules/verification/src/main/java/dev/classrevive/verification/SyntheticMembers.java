@@ -17,23 +17,25 @@ public final class SyntheticMembers {
 
     /** @param program the classes whose calls count, by internal name */
     public SyntheticMembers(Map<String,byte[]> program) {
-        for (var type : program.values()) {
-            try {
-                var reader = new ClassReader(type); String self = reader.getClassName();
-                reader.accept(new ClassVisitor(Opcodes.ASM9) {
-                    @Override public FieldVisitor visitField(int access, String name, String descriptor, String signature, Object value) {
-                        declared.computeIfAbsent(self, key -> new HashSet<>()).add(name + ":" + descriptor); return null;
-                    }
-                    @Override public MethodVisitor visitMethod(int access, String name, String descriptor, String signature, String[] exceptions) {
-                        declared.computeIfAbsent(self, key -> new HashSet<>()).add(name + descriptor);
-                        return new MethodVisitor(Opcodes.ASM9) {
-                            @Override public void visitMethodInsn(int opcode, String owner, String method, String type, boolean isInterface) { use(self, owner, method + type); }
-                            @Override public void visitFieldInsn(int opcode, String owner, String field, String type) { use(self, owner, field + ":" + type); }
-                        };
-                    }
-                }, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
-            } catch (RuntimeException unreadable) { /* a class ASM cannot read names nothing here */ }
-        }
+        for (var type : program.values()) read(type, true);
+    }
+    private void read(byte[] type, boolean code) {
+        try {
+            var reader = new ClassReader(type); String self = reader.getClassName();
+            declared.computeIfAbsent(self, key -> new HashSet<>());
+            reader.accept(new ClassVisitor(Opcodes.ASM9) {
+                @Override public FieldVisitor visitField(int access, String name, String descriptor, String signature, Object value) {
+                    declared.computeIfAbsent(self, key -> new HashSet<>()).add(name + ":" + descriptor); return null;
+                }
+                @Override public MethodVisitor visitMethod(int access, String name, String descriptor, String signature, String[] exceptions) {
+                    declared.computeIfAbsent(self, key -> new HashSet<>()).add(name + descriptor);
+                    return !code ? null : new MethodVisitor(Opcodes.ASM9) {
+                        @Override public void visitMethodInsn(int opcode, String owner, String method, String type, boolean isInterface) { use(self, owner, method + type); }
+                        @Override public void visitFieldInsn(int opcode, String owner, String field, String type) { use(self, owner, field + ":" + type); }
+                    };
+                }
+            }, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES | (code ? 0 : ClassReader.SKIP_CODE));
+        } catch (RuntimeException unreadable) { /* a class ASM cannot read names nothing here */ }
     }
     private void use(String self, String owner, String member) {
         if (!owner.equals(self)) uses.computeIfAbsent(member, key -> new HashSet<>()).add(owner);
@@ -72,6 +74,8 @@ public final class SyntheticMembers {
 
     /** {@link #shown} over a class set; the same map when nothing changes. */
     public Map<String,byte[]> shown(Map<String,byte[]> classes) {
+        // Kotlin's StringsKt inherits from a chain of hidden classes: which one declares a member decides what is shown.
+        for (var type : classes.values()) read(type, false);
         Map<String,byte[]> result = classes;
         for (var type : classes.entrySet()) {
             byte[] bytes = shown(type.getValue());

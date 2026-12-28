@@ -52,6 +52,15 @@ class SyntheticMembersTest {
         assertSame(alone, new SyntheticMembers(alone).shown(alone), "nothing outside the class calls them");
     }
 
+    @Test void aLibraryMemberCalledThroughAnEmptySubclassIsShown() {
+        var facade = new ClassWriter(0); facade.visit(V1_8, ACC_PUBLIC | ACC_SUPER, "p/Facade", null, "p/Lib", null);
+        var user = new ClassWriter(0); user.visit(V1_8, ACC_PUBLIC | ACC_SUPER, "p/User", null, "java/lang/Object", null);
+        body(user, ACC_PUBLIC | ACC_STATIC, "go", "()I", m -> { m.visitInsn(ICONST_5); m.visitMethodInsn(INVOKESTATIC, "p/Facade", "call$default", "(I)I", false); m.visitInsn(IRETURN); });
+        var library = new TreeMap<>(Map.of("p/Lib", program().get("p/Lib"), "p/Facade", facade.toByteArray()));
+        var shown = new SyntheticMembers(Map.of("p/User", user.toByteArray())).shown(library);
+        assertEquals(Set.of("bridge", "idle$default"), hidden(shown.get("p/Lib")));
+    }
+
     @Test void aFileThatCallsOneCompilesAgainstTheOriginalClasses() throws Exception {
         var program = program(); program.put("p/User", withoutBridgeCall());
         Path jar = directory.resolve("classes.jar"), sources = Files.createDirectories(directory.resolve("sources/p"));

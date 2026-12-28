@@ -126,8 +126,8 @@ public final class DecompilationJob {
                 Files.write(output.resolve("stubs").resolve("stubs.txt"), stubResult.classes(), StandardCharsets.UTF_8);
             }
         }
-        var candidates = candidateSources(results, output);
         listener.stage(JobListener.Stage.SELECTION);
+        var candidates = fixed(candidateSources(results, output), output);
         boolean stubBacked = stubResult != null && !stubResult.isEmpty();
         // Phase 2DP: an engine that must never make the result worse (JD-Core) is weighed by running the selection and the
         // per-file round trip with and without its sources; the run with it is kept only when it is at least as good on
@@ -520,6 +520,29 @@ public final class DecompilationJob {
             if (result.status() != EngineResult.Status.CANCELLED && Files.isDirectory(sources)) candidates.put(result.engine(), sources);
         }
         return candidates;
+    }
+
+    /** Where the corrected copies of the engines' trees go, with {@code fixes.tsv}. */
+    static final String FIXES_DIRECTORY = "engine-fixes";
+
+    /** The trees to select from: a corrected copy where {@link dev.classrevive.verification.EngineFixes} closed a gap. */
+    private static Map<String,Path> fixed(Map<String,Path> candidates, Path output) throws IOException {
+        var fixes = new dev.classrevive.verification.EngineFixes(dev.classrevive.verification.MethodRoundTrip.readJar(output.resolve("classes.jar")));
+        var result = new TreeMap<String,Path>(); var rows = new StringBuilder(); var counts = new TreeMap<String,Integer>();
+        for (var candidate : candidates.entrySet()) {
+            var fixed = fixes.apply(candidate.getValue(), output.resolve(FIXES_DIRECTORY).resolve(candidate.getKey()));
+            result.put(candidate.getKey(), fixed.sources());
+            for (var fix : fixed.fixes()) {
+                rows.append(candidate.getKey()).append('\t').append(fix.file()).append('\t').append(fix.line()).append('\t').append(fix.rule()).append('\n');
+                counts.merge(candidate.getKey() + " " + fix.rule(), 1, Integer::sum);
+            }
+        }
+        if (!rows.isEmpty()) {
+            Files.writeString(output.resolve(FIXES_DIRECTORY).resolve("fixes.tsv"), rows, StandardOpenOption.CREATE_NEW);
+            Files.writeString(output.resolve("report.txt"), "Engine output corrected from the bytecode before selection (" + FIXES_DIRECTORY + "/fixes.tsv): "
+                + counts.toString().replaceAll("[{}]", "") + "\n", StandardOpenOption.APPEND);
+        }
+        return result;
     }
 
     static final String CASE_DIRECTORY = "portable-names";
