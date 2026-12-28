@@ -112,7 +112,7 @@ bin\classrevive.bat decompile "$HOME\Downloads\program.jar" --output "$HOME\Down
 | Part | Meaning |
 |---|---|
 | `decompile` | what you want to do |
-| `program.jar` | the input file (`.jar`, `.class`, `.war`, `.jmod`, `.apk`, `.dex`, `.aab`, `.apks`, `.xapk` or an `.exe` that carries a jar) |
+| `program.jar` | the input file (`.jar`, `.class`, `.war`, `.ear`, `.jmod`, `.aar`, `.apk`, `.dex`, `.aab`, `.apks`, `.xapk` or an `.exe` that carries a jar) |
 | `--output ...` | where to put the result. **It must be a folder that does not exist yet**; ClassRevive creates it. Without `--output`, it creates `program-classrevive` in the current folder |
 | `--engines all` | use all four decompilers. Without it, only CFR and Vineflower run, which is faster but usually gives a worse result |
 

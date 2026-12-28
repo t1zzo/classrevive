@@ -4,6 +4,13 @@ All notable changes to ClassRevive are listed here. The format follows [Keep a C
 
 ## [Unreleased]
 
+### Inputs
+
+- A folder of class files, such as a build's `build/classes` or `target/classes`, is decompiled as one program: classes are placed by their own names, and jars found below it join the class path. A folder of jars or of loose classes is still taken file by file.
+- New formats: `.ear` (the classes of its modules together, their libraries on the class path), `.aar`, `.tar`, `.tar.gz` and gzipped files, and the `lib/modules` file of a runtime image made by jlink or jpackage (the program's own modules, read without loading anything from the image).
+- A zip whose classes sit below a folder that is not their package, such as a zipped build folder, is read by the classes' own names.
+- A jar that carries its libraries as nested jars (Fabric and Forge mods, Eclipse's "jar in jar") gives them to the verifier, so its sources are checked against the real libraries.
+
 ### Performance
 
 - The per-file swap compiles the engines' versions at once, within the job's worker limit, instead of one engine after the other. It chooses the same versions; the step is shorter when the machine has processors free.

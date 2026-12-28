@@ -29,7 +29,7 @@ public final class DiagnosticJob {
         if(timeout.isNegative()||timeout.isZero()||timeout.compareTo(Duration.ofHours(1))>0) throw new IllegalArgumentException("Timeout must be >0 and <=1 hour");
         input=input.toAbsolutePath().normalize(); output=SafePaths.resolveParents(output);
         String name=input.getFileName()==null?"":input.getFileName().toString().toLowerCase(Locale.ROOT);
-        if(!Files.isRegularFile(input,LinkOption.NOFOLLOW_LINKS)) throw new IOException("Expected regular .class or .jar input");
+        if(!Files.isRegularFile(input,LinkOption.NOFOLLOW_LINKS)&&!InputIdentifier.classFolder(input)) throw new IOException("Expected regular .class or .jar input");
         if(entry!=null&&(name.endsWith(".class")||name.endsWith(".jar"))) throw new IllegalArgumentException("--entry applies only to a bundle of jars, not to a .class or .jar input");
         // Phase 2CE: other inputs are identified; Java found in them is taken as data (see DecompilationJob).
         InputIdentifier.Resolved resolved=null;

@@ -84,6 +84,22 @@ An application archive keeps its classes in a folder of their own: `BOOT-INF/cla
 
 `decompile` also gives the libraries in `BOOT-INF/lib`, `WEB-INF/lib` and `WEB-INF/lib-provided` to the compiler, so the sources are checked against the real libraries without `--classpath`. They are merged into `application-libraries.jar` (more than one when they are large), where the first definition of a class wins, as on the application's own class path. `input-origin/identification.txt` lists what was taken and any library left off.
 
+### Class folders, archives and runtime images
+
+| Input | What is taken |
+|---|---|
+| A folder with class files below it (`build/classes`, `target/classes`, an unpacked jar) | One program: each class goes where its own name says, so several class folders (Java, Kotlin, tests) are merged; the first definition of a class is kept, the program's before its tests'. Jars below the folder join the class path |
+| A folder with jars or other archives at its top, or only loose `.class` files | Each file, one after another |
+| `.ear` | The classes of its modules (EJB and client jars, and each war's `WEB-INF/classes`) as one program; its other jars and the wars' libraries join the class path |
+| `.aar` | `classes.jar`; the jars in `libs/` join the class path |
+| `.tar`, `.tar.gz`, `.tgz` | Its files, read as a zip of the same files would be |
+| Any other gzipped file | The file inside |
+| `lib/modules` of a runtime image (jlink, jpackage) | The program's own modules; the JDK's are left out |
+| A zip whose classes sit below a folder that is not their package | The classes, placed by their own names |
+| A `.jar` with other jars inside | The jar itself; the nested jars join the class path |
+
+`input-origin/identification.txt` lists what was found and left out. Everything is read in memory, as data: a runtime image is parsed directly, and no code from it is loaded.
+
 ### Android APK, dex, app bundles and split APKs
 
 An app bundle (`.aab`) or a set of split APKs (`.apks`, `.xapk`, `.apkm`) is read like an APK: the dex files of its base and of every feature module or split that has code are converted together, the base first. Of a set written by bundletool only `universal.apk`, or else `splits/`, is taken, because the standalone APKs repeat the same code. `input-origin/identification.txt` lists where each dex file came from. An app bundle's manifest is not decoded.

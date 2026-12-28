@@ -8,7 +8,7 @@ import java.util.*;
 
 final class DecompileCommand {
     /** Phase 2CV: a folder given as input contributes the files named like one of these, at most {@link #MAX_FOLDER_INPUTS}. */
-    static final String FOLDER_INPUTS = ".*\\.(jar|class|war|jmod|apk|dex|aab|apks|xapk|apkm)";
+    static final String FOLDER_INPUTS = dev.classrevive.pipeline.InputIdentifier.ARCHIVE_NAMES + "|.*\\.class";
     static final int MAX_FOLDER_INPUTS = 100;
 
     private DecompileCommand() {}
@@ -27,7 +27,8 @@ final class DecompileCommand {
         try { inputs = inputs(Arrays.asList(args).subList(first, end)); }
         catch (IllegalArgumentException | IOException invalid) { err.println("Invalid command arguments: " + Main.safe(String.valueOf(invalid.getMessage()))); return 2; }
         int outputAt = options.indexOf("--output");
-        boolean batch = inputs.size() > 1 || Files.isDirectory(Path.of(args[first]));
+        // A folder of class files is one input: the folder itself.
+        boolean batch = inputs.size() > 1 || Files.isDirectory(Path.of(args[first])) && !inputs.getFirst().equals(Path.of(args[first]));
         if (!batch) {
             var single = new ArrayList<String>(List.of("decompile", inputs.getFirst().toString()));
             single.addAll(options);
@@ -65,11 +66,11 @@ final class DecompileCommand {
         var inputs = new ArrayList<Path>();
         for (String name : names) {
             Path path = Path.of(name);
-            if (!Files.isDirectory(path)) { inputs.add(path); continue; }
+            if (!Files.isDirectory(path) || dev.classrevive.pipeline.InputIdentifier.classFolder(path)) { inputs.add(path); continue; }
             try (var files = Files.list(path)) {
                 var found = files.filter(file -> Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS))
                     .filter(file -> file.getFileName().toString().toLowerCase(Locale.ROOT).matches(FOLDER_INPUTS)).sorted().toList();
-                if (found.isEmpty()) throw new IllegalArgumentException("no .jar, .class, .war, .jmod or Android file in " + name);
+                if (found.isEmpty()) throw new IllegalArgumentException("no .jar, .class, .war, .ear, .aar, .jmod or Android file in " + name);
                 inputs.addAll(found);
             }
         }
@@ -136,7 +137,8 @@ final class DecompileCommand {
     static String missingInput(Path input) {
         Path absolute = input.toAbsolutePath().normalize();
         if (java.nio.file.Files.isSymbolicLink(absolute)) return "the input is a symbolic link; pass the file it points to: " + absolute;
-        if (java.nio.file.Files.isDirectory(absolute)) return "the input is a folder, not a file: " + absolute;
+        try { if (java.nio.file.Files.isDirectory(absolute) && !dev.classrevive.pipeline.InputIdentifier.classFolder(absolute)) return "the folder has no class files, or holds jars or other inputs: " + absolute; }
+        catch (IOException unreadable) { return "the folder cannot be read: " + absolute; }
         if (!java.nio.file.Files.exists(absolute)) return "input not found: " + absolute;
         return null;
     }
