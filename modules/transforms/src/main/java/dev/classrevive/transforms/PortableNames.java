@@ -24,12 +24,14 @@ public final class PortableNames {
      * @param unnamedPackage the package (with its final slash) that receives the unnamed package's classes, or null when it stays
      * @param methods new name of each method name rewritten everywhere
      * @param fields new name of each field name rewritten everywhere
+     * @param nestAccess whether private members that another source file of the nest uses become package-private ({@link NestAccess})
      */
-    public record Plan(String unnamedPackage, Map<String,String> methods, Map<String,String> fields) {
+    public record Plan(String unnamedPackage, Map<String,String> methods, Map<String,String> fields, boolean nestAccess) {
+        public Plan(String unnamedPackage, Map<String,String> methods, Map<String,String> fields) { this(unnamedPackage, methods, fields, false); }
         public Plan {
             methods = Collections.unmodifiableMap(new TreeMap<>(methods)); fields = Collections.unmodifiableMap(new TreeMap<>(fields));
         }
-        public boolean isEmpty() { return unnamedPackage == null && methods.isEmpty() && fields.isEmpty(); }
+        public boolean isEmpty() { return unnamedPackage == null && methods.isEmpty() && fields.isEmpty() && !nestAccess; }
         /** The name of a class that is not part of the program. */
         public String outside(String name) {
             if (ClassRenamer.special(name)) return name;
@@ -45,7 +47,7 @@ public final class PortableNames {
         final Set<String> memberNames = new HashSet<>();
         final Set<String> methods = new TreeSet<>(), fields = new TreeSet<>();
         final Set<String> refused = new HashSet<>();
-        boolean unnamedFromNamed, opaque;
+        boolean unnamedFromNamed, opaque, nestAccess;
     }
 
     /** Whether a class of a named package uses one of the unnamed package. */
@@ -95,6 +97,7 @@ public final class PortableNames {
                 if (instruction instanceof InvokeDynamicInsnNode call && !call.bsm.getOwner().equals("java/lang/invoke/LambdaMetafactory"))
                     refuse(uses, call.name);
         }
+        uses.nestAccess = !NestAccess.members(classes).isEmpty();
         // A name its holder does not declare is inherited, or belongs to a library.
         for (var call : calls) {
             if (declarations.getOrDefault(call[0], Set.of()).contains(call[1] + call[2])) continue;
@@ -124,7 +127,7 @@ public final class PortableNames {
             unnamed = UNNAMED + "/";
             for (int suffix = 2; taken(used, unnamed); suffix++) unnamed = UNNAMED + "_cr" + suffix + "/";
         }
-        return new Plan(unnamed, targets(uses.methods, false, uses, privates, libraryNames), targets(uses.fields, true, uses, privates, libraryNames));
+        return new Plan(unnamed, targets(uses.methods, false, uses, privates, libraryNames), targets(uses.fields, true, uses, privates, libraryNames), uses.nestAccess);
     }
     private static boolean taken(Set<String> packages, String candidate) { return packages.stream().anyMatch(name -> name.startsWith(candidate)); }
 

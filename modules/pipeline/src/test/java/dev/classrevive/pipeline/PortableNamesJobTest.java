@@ -90,6 +90,52 @@ class PortableNamesJobTest {
         assertTrue(job.selection().stubBacked());
     }
 
+    /** Nested classes an obfuscator pulled apart (no InnerClasses, unrelated names), and a library method javac hides. */
+    @Test void privateAccessOfSplitNestsAndSyntheticLibraryMethodsCompile() throws Exception {
+        Path sources = Files.createDirectories(directory.resolve("src")), classes = Files.createDirectories(directory.resolve("bin"));
+        Files.writeString(sources.resolve("Host.java"), """
+            package p;
+            public class Host {
+                private int secret = 4;
+                private int sum(int x) { return x + secret; }
+                private int shared() { return 1; }
+                public static class Part { public int read(Host h) { h.secret = 2; return h.sum(h.secret) + Lib.pad(3, 0); } }
+                public static class Other extends Host { public int shared() { return 2; } }
+            }""");
+        Files.writeString(sources.resolve("Lib.java"), "package p; public class Lib { public static int pad(int a, int mask) { return a; } }");
+        assertEquals(0, ToolProvider.getSystemJavaCompiler().run(null, null, null, "--release", "11", "-d", classes.toString(),
+            sources.resolve("Host.java").toString(), sources.resolve("Lib.java").toString()));
+        var names = Map.of("p/Host$Part", "p/c", "p/Host$Other", "p/d");
+        Path program = directory.resolve("program.jar"), library = directory.resolve("library.jar");
+        try (var walk = Files.walk(classes); var own = new ZipOutputStream(Files.newOutputStream(program)); var other = new ZipOutputStream(Files.newOutputStream(library))) {
+            for (Path file : walk.filter(Files::isRegularFile).sorted().toList()) {
+                var writer = new ClassWriter(0);
+                var remapped = new ClassRemapper(writer, new Remapper() {
+                    @Override public String map(String name) { return names.getOrDefault(name, name); }
+                    @Override public String mapMethodName(String owner, String name, String descriptor) { return name.equals("pad") ? "pad$default" : name; }
+                });
+                new ClassReader(Files.readAllBytes(file)).accept(new ClassVisitor(Opcodes.ASM9, remapped) {
+                    @Override public void visitInnerClass(String name, String outer, String inner, int access) {}
+                    @Override public MethodVisitor visitMethod(int access, String name, String descriptor, String signature, String[] exceptions) {
+                        return super.visitMethod(name.equals("pad") ? access | Opcodes.ACC_SYNTHETIC : access, name, descriptor, signature, exceptions);
+                    }
+                }, 0);
+                String name = new ClassReader(writer.toByteArray()).getClassName(); var zip = name.equals("p/Lib") ? other : own;
+                zip.putNextEntry(new ZipEntry(name + ".class")); zip.write(writer.toByteArray()); zip.closeEntry();
+            }
+        }
+        Path out = directory.resolve("out");
+        var job = new DecompilationJob().runVerified(program, out, engines(), Duration.ofSeconds(60), List.of(library));
+        var verification = job.selection().verification();
+        assertTrue(verification.complete(), job.selection().toString());
+        assertEquals(0, verification.roundTrip().stream().mapToInt(type -> type.different()).sum(), job.selection().toString());
+        assertTrue(PortableLibraries.readPlan(out).nestAccess());
+        String host = Files.readString(out.resolve("selection/sources/p/Host.java"));
+        assertTrue(host.contains("private int shared()"), "a private method another class of the hierarchy repeats stays private\n" + host);
+        assertFalse(host.contains("private int sum("), host);
+        assertTrue(Files.isRegularFile(out.resolve("portable-names/libraries/1-library.jar")));
+    }
+
     @Test void aProgramJavaCanWriteIsLeftAlone() throws Exception {
         var classes = new TreeMap<String,byte[]>();
         for (String name : List.of("one", "two")) {
@@ -97,7 +143,6 @@ class PortableNamesJobTest {
             writer.visitEnd(); classes.put(name, writer.toByteArray());
         }
         assertTrue(PortableLibraries.plan(classes, new ClassRenamer.MemberPlan(Map.of(), Map.of()), List.of()).isEmpty(), "classes of one unnamed package can name each other");
-        Path library = directory.resolve("plain.jar");
-        assertEquals(List.of(library), PortableLibraries.write(PortableNames.NONE, List.of(library), directory));
+        assertEquals(List.of(), PortableLibraries.write(PortableNames.NONE, List.of(), directory, directory));
     }
 }

@@ -4,6 +4,7 @@ import dev.classrevive.transforms.ClassRenamer;
 import dev.classrevive.transforms.MappingFile;
 import dev.classrevive.transforms.PortableNames;
 import dev.classrevive.verification.MethodRoundTrip;
+import dev.classrevive.verification.SyntheticMembers;
 import java.io.IOException;
 import java.nio.file.*;
 import java.util.*;
@@ -35,18 +36,24 @@ final class PortableLibraries {
     static String mapping(PortableNames.Plan plan) {
         var text = new StringBuilder("option names = portable\n");
         if (plan.unnamedPackage() != null) text.append("option unnamed-package = ").append(plan.unnamedPackage(), 0, plan.unnamedPackage().length() - 1).append('\n');
+        if (plan.nestAccess()) text.append("option nest-access = package\n");
         plan.methods().forEach((from, to) -> text.append("method *#").append(from).append(" = ").append(to).append('\n'));
         plan.fields().forEach((from, to) -> text.append("field *#").append(from).append(" = ").append(to).append('\n'));
         return text.toString();
     }
 
-    /** {@code libraries} with every one the plan changes replaced by a rewritten copy in {@code directory/libraries/}. */
-    static List<Path> write(PortableNames.Plan plan, List<Path> libraries, Path directory) throws IOException {
-        if (plan.isEmpty()) return libraries;
+    /**
+     * {@code libraries} with every one the plan changes, or whose hidden (synthetic) members the program calls, replaced by a
+     * rewritten copy in {@code directory/libraries/}.
+     * @param program the classes the engines read, with the plan applied
+     */
+    static List<Path> write(PortableNames.Plan plan, List<Path> libraries, Path directory, Path program) throws IOException {
+        if (libraries.isEmpty()) return libraries;
+        var synthetic = new SyntheticMembers(MethodRoundTrip.readJar(program));
         var result = new ArrayList<Path>(); int number = 0;
         for (Path library : libraries) {
             number++;
-            var original = read(library); var renamed = PortableNames.apply(plan, original);
+            var original = read(library); var renamed = synthetic.shown(plan.isEmpty() ? original : PortableNames.apply(plan, original));
             if (renamed == original) { result.add(library); continue; }
             Path copy = Files.createDirectories(directory.resolve(LIBRARIES)).resolve(number + "-" + library.getFileName());
             try (var zip = new ZipOutputStream(Files.newOutputStream(copy, StandardOpenOption.CREATE_NEW))) {
@@ -81,22 +88,24 @@ final class PortableLibraries {
         var text = new StringBuilder("Names Java source cannot write, renamed everywhere (mapping in " + DecompilationJob.CASE_DIRECTORY + "/mapping.txt):\n");
         if (plan.unnamedPackage() != null) text.append("  classes of the unnamed package, which a named package cannot refer to, moved to package ")
             .append(plan.unnamedPackage(), 0, plan.unnamedPackage().length() - 1).append('\n');
+        if (plan.nestAccess()) text.append("  private members other files of the same nest use are visible in their package\n");
         plan.methods().forEach((from, to) -> text.append("  method ").append(from).append(" -> ").append(to).append('\n'));
         plan.fields().forEach((from, to) -> text.append("  field ").append(from).append(" -> ").append(to).append('\n'));
         var copies = copies(output);
-        if (!copies.isEmpty()) text.append("  libraries copied with these names for the compiler: ").append(String.join(", ", copies)).append('\n');
+        if (!copies.isEmpty()) text.append("  libraries copied for the compiler, with these names and the synthetic members the program calls shown: ").append(String.join(", ", copies)).append('\n');
         return text.toString();
     }
 
     /** Adds {@code everywhere} to the {@code portable_names} block. */
     static Map<String,Object> json(PortableNames.Plan plan, Path output, Map<String,Object> block) throws IOException {
-        if (plan.isEmpty()) return block;
+        if (plan.isEmpty() && copies(output).isEmpty()) return block;
         var result = block == null ? new TreeMap<String,Object>() : new TreeMap<>(block);
         var data = new TreeMap<String,Object>();
         data.put("unnamed_package", plan.unnamedPackage() == null ? null : plan.unnamedPackage().substring(0, plan.unnamedPackage().length() - 1));
         data.put("methods", new TreeMap<>(plan.methods())); data.put("fields", new TreeMap<>(plan.fields()));
+        data.put("nest_access", plan.nestAccess() ? "private members another file of the same nest uses are package-private" : null);
         data.put("rewritten_libraries", copies(output));
-        result.put("everywhere", data); result.putIfAbsent("mapping_file", DecompilationJob.CASE_DIRECTORY + "/mapping.txt");
+        result.put("everywhere", data); if (!plan.isEmpty()) result.putIfAbsent("mapping_file", DecompilationJob.CASE_DIRECTORY + "/mapping.txt");
         return result;
     }
     private PortableLibraries() {}

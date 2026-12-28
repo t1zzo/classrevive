@@ -13,9 +13,16 @@ The JVM accepts almost any name in a class file. Java source does not, so a prog
 
 A member that is not private is renamed by its name, the same way everywhere, so what it overrides and what overloads it stay as they were. New names never meet an existing one.
 
+## Access Java cannot express
+
+Two more things the JVM allows and Java source does not are handled in the same step:
+
+- **Private members across files.** Since Java 11, nested classes use each other's private members directly. When an obfuscator gives nested classes unrelated names, each one gets a source file of its own and that access no longer compiles. Such members become package-private. A method stays private when a class above or below it in the hierarchy has the same signature, since one would then override the other.
+- **Synthetic members.** The compiler does not see members a class file marks as synthetic, such as Kotlin's `startsWith$default` or its constructors with default arguments, even when the program calls them. The compiler gets copies of the class files where the members the program calls lose that mark. The classes the sources are compared with keep it.
+
 ## Libraries
 
-Sources that call `Box.constructor_impl(...)` need a library that has it. When a library given with `--classpath` declares a renamed class or member, the compiler gets a copy of the library with the same new names, in `portable-names/libraries/`. Your file is only read. Missing libraries are inferred from the renamed classes, so they agree by themselves.
+Sources that call `Box.constructor_impl(...)` need a library that has it. When a library given with `--classpath` declares a renamed class or member, or a synthetic one the program calls, the compiler gets a copy of the library with the same new names, in `portable-names/libraries/`. Your file is only read. Missing libraries are inferred from the renamed classes, so they agree by themselves.
 
 This means the recovered project compiles against those copies, not against the original library: Java cannot call the original name.
 
@@ -23,11 +30,12 @@ This means the recovered project compiles against those copies, not against the 
 
 `portable-names/mapping.txt` has every rename, in the format `classrevive rename --mapping` reads. `portable_names` in `report.json` lists them too; `everywhere` holds the unnamed package's new name, the member names and the copied libraries.
 
-The mapping file has three lines of its own for this:
+The mapping file has a few lines of its own for this:
 
 ```text
 option names = portable
 option unnamed-package = unnamed
+option nest-access = package
 method *#constructor-impl = constructor_impl
 ```
 

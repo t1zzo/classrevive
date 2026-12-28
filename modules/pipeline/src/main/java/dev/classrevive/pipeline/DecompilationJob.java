@@ -184,7 +184,7 @@ public final class DecompilationJob {
         if (!portableClasses.isEmpty() && Files.isRegularFile(selectionReport, LinkOption.NOFOLLOW_LINKS))
             Files.writeString(selectionReport, "\n" + caseRenameSummary(portableClasses), StandardOpenOption.APPEND);
         var everywhere = PortableLibraries.readPlan(output);
-        if (!everywhere.isEmpty() && Files.isRegularFile(selectionReport, LinkOption.NOFOLLOW_LINKS))
+        if ((!everywhere.isEmpty() || Files.isDirectory(output.resolve(CASE_DIRECTORY).resolve(PortableLibraries.LIBRARIES))) && Files.isRegularFile(selectionReport, LinkOption.NOFOLLOW_LINKS))
             Files.writeString(selectionReport, "\n" + PortableLibraries.text(everywhere, output), StandardOpenOption.APPEND);
         if ((!portableMembers.isEmpty() || !keptMembers.isEmpty()) && Files.isRegularFile(selectionReport, LinkOption.NOFOLLOW_LINKS))
             Files.writeString(selectionReport, "\n" + memberRenameSummary(portableMembers, keptMembers), StandardOpenOption.APPEND);
@@ -409,7 +409,7 @@ public final class DecompilationJob {
                     inferring = inferred != null && !inferred.isEmpty();
                     if (caseRenames.isEmpty() && members.renamed().isEmpty() && portable.isEmpty() && !inferring) writeClasses(classSource, normalized, classes, jar);
                     else disambiguate(classSource, output.resolve(CASE_DIRECTORY), normalized, classes, jar, caseRenames, members, portable, inferring ? inferred : null, timeout);
-                    libraries = PortableLibraries.write(portable, dependencies, output.resolve(CASE_DIRECTORY));
+                    libraries = PortableLibraries.write(portable, dependencies, output.resolve(CASE_DIRECTORY), normalized);
                     break;
                 } catch (IOException failed) {
                     if (!inferring && !widened) throw failed;

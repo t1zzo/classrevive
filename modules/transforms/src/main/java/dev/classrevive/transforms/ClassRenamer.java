@@ -79,6 +79,7 @@ public final class ClassRenamer {
         boolean names=portable!=null && !portable.isEmpty();
         // A module descriptor names packages; it is rewritten with the classes only when every package stays where it is.
         boolean moves=packages.entrySet().stream().anyMatch(entry->!entry.getKey().equals(entry.getValue()));
+        var opened=portable!=null && portable.nestAccess()?NestAccess.members(input):Set.<MemberKey>of();
         var result=new TreeMap<String,byte[]>(); var remapper=new Renamer(mapping,expanded,input.keySet(),portable); int reflectionRewrites=0;
         for(var entry:input.entrySet()) {
             if(mapping.isEmpty() && expanded.isEmpty() && !inferLocals && !names) { result.put(entry.getKey(),entry.getValue()); continue; }
@@ -87,6 +88,7 @@ public final class ClassRenamer {
             if(special(entry.getKey()) && (portable==null || moves && !packageInfo(entry.getKey()))) throw new IllegalArgumentException("Descriptor classes require archive-aware renaming");
             var reader=new ClassReader(entry.getValue()); var node=new ClassNode(); reader.accept(node,0);
             if(IntegerConstantPass.hasOpaqueAttributes(node)) throw new IllegalArgumentException("Opaque attributes prevent safe metadata rewriting");
+            NestAccess.open(node,opened);
             if(rewriteReflectionStrings) reflectionRewrites+=rewriteReflectionStrings(node,mapping);
             if(inferLocals) LocalNames.rename(node,name->mapping.getOrDefault(name,name));
             var writer=new ClassWriter(reader,0); node.accept(new ClassRemapper(writer,remapper));
@@ -96,6 +98,7 @@ public final class ClassRenamer {
                 // Uninitialized(0)) comes out of the copy unreadable. Such a class never verified; it is written without
                 // frames (the decompilers do not need them) rather than failing the whole job.
                 var plain=new ClassNode(); new ClassReader(entry.getValue()).accept(plain,ClassReader.SKIP_FRAMES);
+                NestAccess.open(plain,opened);
                 if(rewriteReflectionStrings) rewriteReflectionStrings(plain,mapping);
                 if(inferLocals) LocalNames.rename(plain,name->mapping.getOrDefault(name,name));
                 var unframed=new ClassWriter(ClassWriter.COMPUTE_MAXS); plain.accept(new ClassRemapper(unframed,remapper));

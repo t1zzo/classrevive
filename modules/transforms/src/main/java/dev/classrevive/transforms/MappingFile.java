@@ -31,7 +31,7 @@ public final class MappingFile {
         var classes = new TreeMap<String,String>();
         var members = new ArrayList<ClassRenamer.MemberRule>();
         int number = 0;
-        boolean locals = false, portable = false;
+        boolean locals = false, portable = false, nestAccess = false;
         String unnamedPackage = null;
         var everyMethod = new TreeMap<String,String>(); var everyField = new TreeMap<String,String>();
         for (String raw : text.split("\n", -1)) {
@@ -91,6 +91,7 @@ public final class MappingFile {
                 case "option" -> {
                     if (rest.equals("names") && target.equals("portable")) { portable = true; continue; }
                     if (rest.equals("unnamed-package") && target.matches("[\\p{L}_][\\p{L}\\p{N}_]*")) { unnamedPackage = target + "/"; continue; }
+                    if (rest.equals("nest-access") && target.equals("package")) { nestAccess = true; continue; }
                     // Phase 2DK: `option locals = infer` also names obfuscated local variables and parameters by their type.
                     if (!rest.equals("locals") || !target.equals("infer")) throw new IllegalArgumentException("Unknown mapping option on line " + number);
                     locals = true;
@@ -98,7 +99,7 @@ public final class MappingFile {
                 default -> throw new IllegalArgumentException("Unknown mapping kind on line " + number);
             }
         }
-        if (!portable && (unnamedPackage != null || !everyMethod.isEmpty() || !everyField.isEmpty()))
+        if (!portable && (unnamedPackage != null || nestAccess || !everyMethod.isEmpty() || !everyField.isEmpty()))
             throw new IllegalArgumentException("Rules for every member and the unnamed package require `option names = portable`");
         if (classes.isEmpty() && members.isEmpty() && !locals && !portable) throw new IllegalArgumentException("Mapping file has no entries");
         members.sort(Comparator.comparing(ClassRenamer.MemberRule::owner)
@@ -108,7 +109,7 @@ public final class MappingFile {
             .thenComparing(ClassRenamer.MemberRule::target));
         for (int i = 1; i < members.size(); i++)
             if (sameRule(members.get(i - 1), members.get(i))) throw new IllegalArgumentException("Duplicate member mapping");
-        return new Plan(classes, members, locals, portable ? new PortableNames.Plan(unnamedPackage, everyMethod, everyField) : null);
+        return new Plan(classes, members, locals, portable ? new PortableNames.Plan(unnamedPackage, everyMethod, everyField, nestAccess) : null);
     }
 
     private static boolean sameRule(ClassRenamer.MemberRule first, ClassRenamer.MemberRule second) {

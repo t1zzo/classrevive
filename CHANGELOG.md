@@ -7,6 +7,7 @@ All notable changes to ClassRevive are listed here. The format follows [Keep a C
 ### Recovery
 
 - Names Java source cannot write no longer keep a program from compiling: classes of the unnamed package used from a named one move to a package, reserved words used as class or package names get a suffix, a class named like a package moves aside, and members that are not private (Kotlin's `constructor-impl`) are renamed everywhere at once. Libraries given with `--classpath` are copied with the same names for the compiler. See `docs/portable-names.md`.
+- Private members used across nested classes that an obfuscator split into separate files, and synthetic members the compiler hides (Kotlin's default arguments), no longer keep files from compiling.
 - A jar with a `package-info` class and class names that differ only in letter case is decompiled; before, the job stopped.
 
 ### Performance
