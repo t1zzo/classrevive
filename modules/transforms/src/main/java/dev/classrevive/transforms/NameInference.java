@@ -46,6 +46,15 @@ public final class NameInference {
             skipped = Collections.unmodifiableMap(new TreeMap<>(skipped));
         }
         public boolean isEmpty() { return classes.isEmpty() && members.isEmpty() && !locals; }
+        /** The same guesses with the unnamed package's classes in {@code unnamedPackage} (null: nothing moves). */
+        public Result movedTo(String unnamedPackage) {
+            if (unnamedPackage == null) return this;
+            var moved = new TreeMap<String,String>();
+            classes.forEach((from, to) -> moved.put(from, to.indexOf('/') < 0 ? unnamedPackage + to : to));
+            return new Result(moved, members, entries.stream().map(e -> !e.kind().equals("class") || e.inferred().indexOf('/') >= 0 ? e
+                : new Entry(e.kind(), e.owner(), e.name(), e.descriptor(), unnamedPackage + e.inferred(), e.rule(), e.evidence(), e.confidence())).toList(),
+                skipped, locals, localVariables);
+        }
         public long count(String kind) { return entries.stream().filter(e -> e.kind().equals(kind)).count(); }
         /** The plan as a mapping file ({@link MappingFile} syntax), each rule preceded by a comment with its confidence, rule and evidence. */
         public String mapping() {

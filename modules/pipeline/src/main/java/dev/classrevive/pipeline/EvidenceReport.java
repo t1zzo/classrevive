@@ -142,11 +142,12 @@ public final class EvidenceReport {
         data.put("member_policy", "A private field or method whose name is no Java identifier, or is a reserved word, gets each offending character "
             + "replaced by _ (a leading digit gets a _ prefix, a reserved word a _ suffix; _crN when the name is taken in that class). "
             + "Private members are never inherited or overridden, so every reference names the declaring class and is rewritten. "
-            + "Non-private members are left unchanged. Native methods are renamed too: JNI linkage by name is not verified.");
+            + "Other members are renamed by name, everywhere at once (see everywhere), or left unchanged. Native methods are renamed too: JNI linkage by name is not verified.");
         data.put("mapping_file", renames.isEmpty() && members.isEmpty() ? null : DecompilationJob.CASE_DIRECTORY + "/mapping.txt");
         data.put("case_groups", notices.stream().filter(n -> n.code() == dev.classrevive.model.Diagnostic.Code.CASE_COLLISION)
             .map(dev.classrevive.model.Diagnostic::message).toList());
-        data.put("policy", "A name segment that is no Java identifier gets each offending character replaced by _ (a package moves as a whole). "
+        data.put("policy", "A name segment that is no Java identifier gets each offending character replaced by _ (a package moves as a whole), and a reserved word a trailing _. "
+            + "A class with the full name of a package gets a _crN suffix. "
             + "Of classes whose names then differ only in letter case, the first in string order keeps its name and the others get a stable _crN suffix. "
             + "Nested classes follow, every reference is rewritten, and sources, signatures and verification use the new names. "
             + "Resources are never extracted; a resource colliding by case with a kept entry is left out of the inventory "

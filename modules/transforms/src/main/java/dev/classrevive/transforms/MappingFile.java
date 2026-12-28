@@ -6,8 +6,9 @@ import java.util.regex.Pattern;
 
 /** Parses an explicit rename mapping file: class rules plus private method/field rules. */
 public final class MappingFile {
-    /** Explicit plan; a member rule with a null descriptor applies to every member with that name and kind. */
-    public record Plan(Map<String,String> classes,List<ClassRenamer.MemberRule> members,boolean locals) {
+    /** Explicit plan; a member rule with a null descriptor applies to every member with that name and kind. {@code portable} is null without {@code option names = portable}. */
+    public record Plan(Map<String,String> classes,List<ClassRenamer.MemberRule> members,boolean locals,PortableNames.Plan portable) {
+        public Plan(Map<String,String> classes,List<ClassRenamer.MemberRule> members,boolean locals) { this(classes,members,locals,null); }
         public Plan(Map<String,String> classes,List<ClassRenamer.MemberRule> members) { this(classes,members,false); }
         public Plan {
             classes=Collections.unmodifiableMap(new TreeMap<>(classes));
@@ -30,7 +31,9 @@ public final class MappingFile {
         var classes = new TreeMap<String,String>();
         var members = new ArrayList<ClassRenamer.MemberRule>();
         int number = 0;
-        boolean locals = false;
+        boolean locals = false, portable = false;
+        String unnamedPackage = null;
+        var everyMethod = new TreeMap<String,String>(); var everyField = new TreeMap<String,String>();
         for (String raw : text.split("\n", -1)) {
             number++;
             String line = raw.endsWith("\r") ? raw.substring(0, raw.length() - 1) : raw;
@@ -54,6 +57,15 @@ public final class MappingFile {
                 case "method", "field" -> {
                     int hash = rest.indexOf('#');
                     if (hash < 1) throw new IllegalArgumentException("Member rule on line " + number + " requires owner#name");
+                    if (rest.startsWith("*#")) {
+                        // `method *#name = other` (portable names): every method of that name, in the program and in what it calls.
+                        String name = rest.substring(2).trim();
+                        if (name.isEmpty() || name.startsWith("<") || name.chars().anyMatch(Character::isWhitespace) || name.indexOf('#') >= 0 || !ClassRenamer.portableMember(target))
+                            throw new IllegalArgumentException("Invalid member name on line " + number);
+                        if ((kind.equals("field") ? everyField : everyMethod).put(name, target) != null) throw new IllegalArgumentException("Duplicate member mapping");
+                        if (everyField.size() + everyMethod.size() > MAX_MEMBER_RULES) throw new IllegalArgumentException("Too many member rules");
+                        continue;
+                    }
                     String owner = toInternal(rest.substring(0, hash), number);
                     String member = rest.substring(hash + 1).trim();
                     boolean field = kind.equals("field");
@@ -77,6 +89,8 @@ public final class MappingFile {
                     if (members.size() > MAX_MEMBER_RULES) throw new IllegalArgumentException("Too many member rules");
                 }
                 case "option" -> {
+                    if (rest.equals("names") && target.equals("portable")) { portable = true; continue; }
+                    if (rest.equals("unnamed-package") && target.matches("[\\p{L}_][\\p{L}\\p{N}_]*")) { unnamedPackage = target + "/"; continue; }
                     // Phase 2DK: `option locals = infer` also names obfuscated local variables and parameters by their type.
                     if (!rest.equals("locals") || !target.equals("infer")) throw new IllegalArgumentException("Unknown mapping option on line " + number);
                     locals = true;
@@ -84,7 +98,9 @@ public final class MappingFile {
                 default -> throw new IllegalArgumentException("Unknown mapping kind on line " + number);
             }
         }
-        if (classes.isEmpty() && members.isEmpty() && !locals) throw new IllegalArgumentException("Mapping file has no entries");
+        if (!portable && (unnamedPackage != null || !everyMethod.isEmpty() || !everyField.isEmpty()))
+            throw new IllegalArgumentException("Rules for every member and the unnamed package require `option names = portable`");
+        if (classes.isEmpty() && members.isEmpty() && !locals && !portable) throw new IllegalArgumentException("Mapping file has no entries");
         members.sort(Comparator.comparing(ClassRenamer.MemberRule::owner)
             .thenComparing(ClassRenamer.MemberRule::field)
             .thenComparing(ClassRenamer.MemberRule::name)
@@ -92,7 +108,7 @@ public final class MappingFile {
             .thenComparing(ClassRenamer.MemberRule::target));
         for (int i = 1; i < members.size(); i++)
             if (sameRule(members.get(i - 1), members.get(i))) throw new IllegalArgumentException("Duplicate member mapping");
-        return new Plan(classes, members, locals);
+        return new Plan(classes, members, locals, portable ? new PortableNames.Plan(unnamedPackage, everyMethod, everyField) : null);
     }
 
     private static boolean sameRule(ClassRenamer.MemberRule first, ClassRenamer.MemberRule second) {

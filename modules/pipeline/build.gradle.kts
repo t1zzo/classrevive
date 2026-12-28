@@ -16,6 +16,7 @@ dependencies {
     testImplementation(project(":engine-jadx"))
     testImplementation("org.ow2.asm:asm:9.11.1")
     testImplementation("org.ow2.asm:asm-tree:9.11.1")
+    testImplementation("org.ow2.asm:asm-commons:9.11.1")
 }
 // Phase 2AR: a real multi-release library (Gson 2.13.1, Apache-2.0) and its compile-time annotation dependency,
 // resolved and hash-checked by Gradle for one regression test. They are never committed, never put on a test or
