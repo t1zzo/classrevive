@@ -89,7 +89,7 @@ class MemberNameJobTest {
         assertTrue(json.contains("\"mapping_file\":\"portable-names/mapping.txt\""), json);
     }
 
-    @Test void leavesNonPrivateMembersUnchangedAndReportsThem() throws Exception {
+    @Test void renamesNonPrivateMembersEverywhereAtOnce() throws Exception {
         var writer = new ClassWriter(0); writer.visit(V1_8, ACC_PUBLIC | ACC_SUPER, "p/Open", null, "java/lang/Object", null);
         writer.visitField(ACC_PUBLIC | ACC_STATIC, "3open", "I", null, null).visitEnd(); writer.visitEnd();
         Path jar = directory.resolve("open.jar");
@@ -99,10 +99,19 @@ class MemberNameJobTest {
         Path out = directory.resolve("open");
         var job = new DecompilationJob().runVerified(jar, out, List.of(new CfrEngine()), Duration.ofSeconds(60));
         assertEquals(Map.of(), job.memberRenames());
-        assertFalse(Files.exists(out.resolve("portable-names/mapping.txt")));
-        String report = Files.readString(out.resolve("report.txt"));
+        assertEquals(Map.of("3open", "_3open"), PortableLibraries.readPlan(out).fields());
+        assertTrue(job.selection().verification().complete(), job.selection().toString());
+        assertTrue(Files.readString(out.resolve("selection/sources/p/Open.java")).contains("int _3open;"));
+        assertFalse(Files.readString(out.resolve("report.txt")).contains("left unchanged"));
+        String json = Files.readString(out.resolve("report.json"));
+        assertTrue(json.contains("\"3open\":\"_3open\""), json);
+        assertFalse(json.contains("p/Open#3open:I"), json);
+    }
+
+    /** What a job reports for the members it may not rename: an Android input's, or all of them when the wider renames fail. */
+    @Test void membersLeftUnchangedAreReported() {
+        String report = DecompilationJob.memberRenameSummary(Map.of(), Map.of("p/Open#3open:I", "not private"));
         assertTrue(report.contains("1 member name(s) that are no Java identifiers left unchanged"), report);
-        assertTrue(report.contains("p/Open#3open:I (not private"), report);
-        assertTrue(Files.readString(out.resolve("report.json")).contains("\"members_left_unchanged\""));
+        assertTrue(report.contains("p/Open#3open:I (not private)"), report);
     }
 }

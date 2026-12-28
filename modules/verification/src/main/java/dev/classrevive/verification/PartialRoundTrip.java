@@ -35,7 +35,20 @@ public final class PartialRoundTrip {
         try { workerLocation = Path.of(PartialCompileWorker.class.getProtectionDomain().getCodeSource().getLocation().toURI()); }
         catch (Exception error) { throw new IOException("Cannot locate per-file compilation worker", error); }
         var names = new HashSet<String>(); originals.forEach(info -> names.add(info.name()));
-        var classpath = new ArrayList<Path>(List.of(originalClasses.toAbsolutePath().normalize()));
+        // javac hides synthetic members of class files, also from a source that rightly calls one: it gets a copy that shows them.
+        var all = MethodRoundTrip.readJar(originalClasses);
+        var shown = new SyntheticMembers(all).shown(all);
+        Path compileAgainst = originalClasses.toAbsolutePath().normalize();
+        if (shown != all) {
+            compileAgainst = work.resolveSibling(work.getFileName() + "-originals.jar");
+            try (var zip = new java.util.zip.ZipOutputStream(Files.newOutputStream(compileAgainst, StandardOpenOption.CREATE_NEW))) {
+                for (var type : shown.entrySet()) {
+                    var entry = new java.util.zip.ZipEntry(type.getKey() + ".class"); entry.setTime(0);
+                    zip.putNextEntry(entry); zip.write(type.getValue()); zip.closeEntry();
+                }
+            }
+        }
+        var classpath = new ArrayList<Path>(List.of(compileAgainst));
         classpath.addAll(DependencyClasspath.prepare(dependencies, work.resolveSibling(work.getFileName() + "-dependencies"), names));
         var engine = new DecompilerEngine() {
             public String id() { return "javac-per-file"; }
@@ -65,7 +78,7 @@ public final class PartialRoundTrip {
             }
         }
         // Only the classes the kept files produced: the others were not recompiled and stay outside the comparison.
-        var all = MethodRoundTrip.readJar(originalClasses);
+        if (shown != all) Files.deleteIfExists(compileAgainst);
         var compared = new TreeMap<String,byte[]>();
         for (var name : recompiled.keySet()) if (all.containsKey(name)) compared.put(name, all.get(name));
         var classes = compared.isEmpty() ? List.<ClassRoundTrip>of() : MethodRoundTrip.compare(compared, recompiled);

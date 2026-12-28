@@ -91,7 +91,9 @@ public final class DecompilationJob {
         dependencies=List.copyOf(dependencies);
         if(dependencies.size()>16) throw new IllegalArgumentException("At most 16 dependency JARs");
         output = SafePaths.resolveParents(output);
+        libraries = dependencies;
         var results = run(input, output, engines, timeout, dependencies);
+        dependencies = libraries;
         var inventory = new InventoryReader().inspect(output.resolve("classes.jar"), Limits.defaults());
         if (!inventory.successful()) throw new IOException("Normalized inventory failed");
         var originals = inventory.entries().stream().map(Inventory.Entry::classInfo).filter(Objects::nonNull).toList();
@@ -124,8 +126,8 @@ public final class DecompilationJob {
                 Files.write(output.resolve("stubs").resolve("stubs.txt"), stubResult.classes(), StandardCharsets.UTF_8);
             }
         }
-        var candidates = candidateSources(results, output);
         listener.stage(JobListener.Stage.SELECTION);
+        var candidates = fixed(candidateSources(results, output), output);
         boolean stubBacked = stubResult != null && !stubResult.isEmpty();
         // Phase 2DP: an engine that must never make the result worse (JD-Core) is weighed by running the selection and the
         // per-file round trip with and without its sources; the run with it is kept only when it is at least as good on
@@ -181,6 +183,9 @@ public final class DecompilationJob {
         Path selectionReport = output.resolve("selection").resolve("selection.txt");
         if (!portableClasses.isEmpty() && Files.isRegularFile(selectionReport, LinkOption.NOFOLLOW_LINKS))
             Files.writeString(selectionReport, "\n" + caseRenameSummary(portableClasses), StandardOpenOption.APPEND);
+        var everywhere = PortableLibraries.readPlan(output);
+        if ((!everywhere.isEmpty() || Files.isDirectory(output.resolve(CASE_DIRECTORY).resolve(PortableLibraries.LIBRARIES))) && Files.isRegularFile(selectionReport, LinkOption.NOFOLLOW_LINKS))
+            Files.writeString(selectionReport, "\n" + PortableLibraries.text(everywhere, output), StandardOpenOption.APPEND);
         if ((!portableMembers.isEmpty() || !keptMembers.isEmpty()) && Files.isRegularFile(selectionReport, LinkOption.NOFOLLOW_LINKS))
             Files.writeString(selectionReport, "\n" + memberRenameSummary(portableMembers, keptMembers), StandardOpenOption.APPEND);
         if (inferredNames != null && Files.isRegularFile(selectionReport, LinkOption.NOFOLLOW_LINKS))
@@ -237,7 +242,7 @@ public final class DecompilationJob {
         Files.writeString(output.resolve("report.txt"), DependencyCopies.text(removed), StandardOpenOption.APPEND);
         EvidenceReport.job(output, originalInventory.sha256(), job, snapshot.getFileName().toString().endsWith(".jar")
             ? EvidenceReport.multiRelease(MultiRelease.variants(originalInventory), multiReleaseDeclared(snapshot)) : null,
-            EvidenceReport.portableNames(caseRenames, memberRenames, keptMembers, originalInventory.notices()), originalInventory.notices(),
+            PortableLibraries.json(everywhere, output, EvidenceReport.portableNames(caseRenames, memberRenames, keptMembers, originalInventory.notices())), originalInventory.notices(),
             obfuscation == null ? null : ObfuscationSummary.json(obfuscation.profile(), obfuscation.result()), EmbeddedLibraries.json(libraries),
             dev.classrevive.bytecode.CompilerFingerprint.json(compiler), stubJson(stubResult),
             deobfuscation == null ? null : AutoDeobfuscation.json(deobfuscation), InferredNames.json(inferredNames), DependencyCopies.json(removed));
@@ -376,46 +381,45 @@ public final class DecompilationJob {
             Path normalized = output.resolve("classes.jar");
             // Phase 2BV: classes whose names differ only in letter case, or are no Java identifiers, are renamed before any
             // engine runs, so every source file and every compiled class gets its own path on a case-insensitive file system.
-            Map<String,String> caseRenames;
-            try { caseRenames = dev.classrevive.transforms.ClassRenamer.portableIdentities(names); }
-            catch (IllegalArgumentException error) { throw new IOException("Class names cannot be made portable: " + error.getMessage()); }
-            for (String name : names)
-                if (!safeClassName(caseRenames.getOrDefault(name, name))) throw new IOException("Unsafe or duplicate class identity");
             // Phase 2BW: private fields and methods whose names are no Java identifiers (or are reserved words) get portable
             // names in the same rename pass, so a call such as 0a2b4acb...() becomes a statement javac can parse.
             var members = portableMembers(classBytes);
-            if (!members.kept().isEmpty()) {
-                Files.createDirectories(output.resolve(CASE_DIRECTORY));
-                var kept = new StringBuilder("# Phase 2BW: member names that are no Java identifiers, left unchanged (member<TAB>reason)\n");
-                members.kept().forEach((key, reason) -> kept.append(memberKey(key)).append('\t').append(reason).append('\n'));
-                Files.writeString(output.resolve(CASE_DIRECTORY).resolve(KEPT_MEMBERS), kept, StandardOpenOption.CREATE_NEW);
-            }
-            // Phase 2DK (opt-in): readable guesses for the short names, applied by the same rename pass as the portable names.
-            dev.classrevive.transforms.NameInference.Result inferred = null;
-            if (inferNames != null) {
-                inferred = dev.classrevive.transforms.NameInference.infer(classBytes, caseRenames, members.renamed().keySet(), true, inferNames,
-                    namedOutsideTheBytecode(snapshot, output, jar, names));
-                InferredNames.write(output, inferred, inferNames);
-            }
-            inferring = inferred != null && !inferred.isEmpty();
-            if (caseRenames.isEmpty() && members.renamed().isEmpty() && !inferring) writeClasses(classSource, normalized, classes, jar);
-            else {
+            // Names Java source cannot write that reach past one class: the unnamed package, reserved words, members of
+            // libraries. JADX reads an Android input's dex files only while its classes keep their names, so those stay.
+            Path dalvik = output.resolve(InputIdentifier.DIRECTORY).resolve(InputIdentifier.DALVIK);
+            boolean words = !Files.isRegularFile(dalvik, LinkOption.NOFOLLOW_LINKS);
+            var portable = words ? PortableLibraries.plan(classBytes, members, dependencies) : dev.classrevive.transforms.PortableNames.NONE;
+            Map<String,String> caseRenames;
+            boolean guess = inferNames != null;
+            while (true) {
+                boolean widened = words || !portable.isEmpty();
                 try {
-                    disambiguate(classSource, output.resolve(CASE_DIRECTORY), normalized, classes, jar, caseRenames, members, inferring ? inferred : null, timeout);
-                } catch (IOException failed) {
-                    if (!inferring) throw failed;
-                    // The guesses are never worth a failed job: they are dropped and the job continues with the portable names only.
-                    deleteTree(output.resolve(CASE_DIRECTORY)); deleteTree(output.resolve(InferredNames.DIRECTORY)); Files.deleteIfExists(normalized);
-                    inferring = false;
-                    InferredNames.writeFailed(output, inferNames, String.valueOf(failed.getMessage()));
-                    if (!members.kept().isEmpty()) {
-                        Files.createDirectories(output.resolve(CASE_DIRECTORY));
-                        var kept = new StringBuilder("# Phase 2BW: member names that are no Java identifiers, left unchanged (member<TAB>reason)\n");
-                        members.kept().forEach((key, reason) -> kept.append(memberKey(key)).append('\t').append(reason).append('\n'));
-                        Files.writeString(output.resolve(CASE_DIRECTORY).resolve(KEPT_MEMBERS), kept, StandardOpenOption.CREATE_NEW);
+                    caseRenames = classRenames(names, portable, words);
+                    writeKeptMembers(output, members, portable);
+                    // Phase 2DK (opt-in): readable guesses for the short names, applied by the same rename pass as the portable names.
+                    dev.classrevive.transforms.NameInference.Result inferred = null;
+                    if (guess) {
+                        // A class that only moves out of the unnamed package may still get a better name there.
+                        String unnamed = portable.unnamedPackage();
+                        var fixed = new TreeMap<>(caseRenames); fixed.entrySet().removeIf(e -> unnamed != null && e.getValue().equals(unnamed + e.getKey()));
+                        inferred = dev.classrevive.transforms.NameInference.infer(classBytes, fixed, members.renamed().keySet(), true, inferNames,
+                            namedOutsideTheBytecode(snapshot, output, jar, names)).movedTo(unnamed);
+                        InferredNames.write(output, inferred, inferNames);
                     }
-                    if (caseRenames.isEmpty() && members.renamed().isEmpty()) writeClasses(classSource, normalized, classes, jar);
-                    else disambiguate(classSource, output.resolve(CASE_DIRECTORY), normalized, classes, jar, caseRenames, members, null, timeout);
+                    inferring = inferred != null && !inferred.isEmpty();
+                    if (caseRenames.isEmpty() && members.renamed().isEmpty() && portable.isEmpty() && !inferring) writeClasses(classSource, normalized, classes, jar);
+                    else disambiguate(classSource, output.resolve(CASE_DIRECTORY), normalized, classes, jar, caseRenames, members, portable, inferring ? inferred : null, timeout);
+                    libraries = PortableLibraries.write(portable, dependencies, output.resolve(CASE_DIRECTORY), normalized);
+                    break;
+                } catch (IOException failed) {
+                    if (!inferring && !widened) throw failed;
+                    // Neither the guesses nor the wider renames are worth a failed job: each is dropped in turn.
+                    deleteTree(output.resolve(CASE_DIRECTORY)); Files.deleteIfExists(normalized);
+                    if (guess) deleteTree(output.resolve(InferredNames.DIRECTORY));
+                    if (inferring) {
+                        inferring = false; guess = false;
+                        InferredNames.writeFailed(output, inferNames, String.valueOf(failed.getMessage()));
+                    } else { words = false; portable = dev.classrevive.transforms.PortableNames.NONE; }
                 }
             }
             // Phase 2CM: ZKM's opaque-predicate flags that are proved constant are folded before any engine reads the classes.
@@ -425,7 +429,6 @@ public final class DecompilationJob {
             // Phase 2DA: private members renamed for Java (Kotlin's `final`, `default` fields) do not block it: they touch only
             // those members, which the engine names its own way. An open-source Android app had 4 such fields; JADX on the
             // converted jar instead of the dex left 826 methods undecompiled instead of 524, in 394 s instead of 44 s.
-            Path dalvik = output.resolve(InputIdentifier.DIRECTORY).resolve(InputIdentifier.DALVIK);
             boolean dalvikAsIs = Files.isRegularFile(dalvik, LinkOption.NOFOLLOW_LINKS) && caseRenames.isEmpty() && !inferring
                 && !AutoDeobfuscation.usable(deobfuscation) && !Files.exists(output.resolve(DEOBFUSCATION_DIRECTORY).resolve("classes-before-flags.jar"));
             var tasks = new ArrayList<Future<EngineResult>>();
@@ -459,9 +462,9 @@ public final class DecompilationJob {
             report.append("Input classes: ").append(inputClasses).append('\n');
             report.append("Original retained as input.jar or input.class; resources are exported to project/src/main/resources.\n");
             if (!caseRenames.isEmpty()) report.append(caseRenameSummary(caseRenames));
-            if (!members.renamed().isEmpty() || !members.kept().isEmpty()) {
+            var keptMembers = keptMembers(output);
+            if (!members.renamed().isEmpty() || !keptMembers.isEmpty()) {
                 var renamedMembers = new TreeMap<String,String>(); members.renamed().forEach((key, to) -> renamedMembers.put(memberKey(key), to));
-                var keptMembers = new TreeMap<String,String>(); members.kept().forEach((key, reason) -> keptMembers.put(memberKey(key), reason));
                 report.append(memberRenameSummary(renamedMembers, keptMembers));
             }
             long collided = inventory.notices().stream().filter(n -> n.code() == Diagnostic.Code.CASE_COLLISION_SKIPPED).count();
@@ -517,6 +520,29 @@ public final class DecompilationJob {
             if (result.status() != EngineResult.Status.CANCELLED && Files.isDirectory(sources)) candidates.put(result.engine(), sources);
         }
         return candidates;
+    }
+
+    /** Where the corrected copies of the engines' trees go, with {@code fixes.tsv}. */
+    static final String FIXES_DIRECTORY = "engine-fixes";
+
+    /** The trees to select from: a corrected copy where {@link dev.classrevive.verification.EngineFixes} closed a gap. */
+    private static Map<String,Path> fixed(Map<String,Path> candidates, Path output) throws IOException {
+        var fixes = new dev.classrevive.verification.EngineFixes(dev.classrevive.verification.MethodRoundTrip.readJar(output.resolve("classes.jar")));
+        var result = new TreeMap<String,Path>(); var rows = new StringBuilder(); var counts = new TreeMap<String,Integer>();
+        for (var candidate : candidates.entrySet()) {
+            var fixed = fixes.apply(candidate.getValue(), output.resolve(FIXES_DIRECTORY).resolve(candidate.getKey()));
+            result.put(candidate.getKey(), fixed.sources());
+            for (var fix : fixed.fixes()) {
+                rows.append(candidate.getKey()).append('\t').append(fix.file()).append('\t').append(fix.line()).append('\t').append(fix.rule()).append('\n');
+                counts.merge(candidate.getKey() + " " + fix.rule(), 1, Integer::sum);
+            }
+        }
+        if (!rows.isEmpty()) {
+            Files.writeString(output.resolve(FIXES_DIRECTORY).resolve("fixes.tsv"), rows, StandardOpenOption.CREATE_NEW);
+            Files.writeString(output.resolve("report.txt"), "Engine output corrected from the bytecode before selection (" + FIXES_DIRECTORY + "/fixes.tsv): "
+                + counts.toString().replaceAll("[{}]", "") + "\n", StandardOpenOption.APPEND);
+        }
+        return result;
     }
 
     static final String CASE_DIRECTORY = "portable-names";
@@ -652,11 +678,14 @@ public final class DecompilationJob {
      */
     private static void disambiguate(Path snapshot, Path directory, Path normalized, List<Inventory.Entry> classes, boolean jar,
                                      Map<String,String> renames, dev.classrevive.transforms.ClassRenamer.MemberPlan members,
+                                     dev.classrevive.transforms.PortableNames.Plan portable,
                                      dev.classrevive.transforms.NameInference.Result inferred, Duration timeout) throws IOException {
         Files.createDirectories(directory);
         Path colliding = directory.resolve("classes-original.jar");
         writeClasses(snapshot, colliding, classes, jar);
         var mapping = new StringBuilder("# Phase 2BV: classes renamed because their names differ only in letter case or are no Java identifiers\n");
+        mapping.append(PortableLibraries.mapping(portable));
+        if (inferred != null) { renames = new TreeMap<>(renames); renames.keySet().removeAll(inferred.classes().keySet()); }
         renames.forEach((from, to) -> mapping.append("class ").append(from).append(" = ").append(to).append('\n'));
         if (!members.renamed().isEmpty())
             mapping.append("# Phase 2BW: private members renamed because their names are no Java identifiers or are reserved words (original owners)\n");
@@ -674,7 +703,7 @@ public final class DecompilationJob {
         var expected = new TreeSet<String>();
         for (var entry : classes) {
             String name = entry.classInfo().name();
-            expected.add(renames.getOrDefault(name, inferred == null ? name : inferred.classes().getOrDefault(name, name)));
+            expected.add(inferred != null && inferred.classes().containsKey(name) ? inferred.classes().get(name) : renames.getOrDefault(name, name));
         }
         var actual = new TreeSet<String>();
         for (var entry : result.entries()) {
@@ -687,6 +716,30 @@ public final class DecompilationJob {
             copyBounded(in, out, Limits.defaults().maxInputBytes());
         }
     }
+
+    private static Map<String,String> classRenames(Set<String> names, dev.classrevive.transforms.PortableNames.Plan portable, boolean words) throws IOException {
+        Map<String,String> renames;
+        try { renames = dev.classrevive.transforms.ClassRenamer.portableIdentities(names, portable.unnamedPackage(), words); }
+        catch (IllegalArgumentException error) { throw new IOException("Class names cannot be made portable: " + error.getMessage()); }
+        for (String name : names)
+            if (!safeClassName(renames.getOrDefault(name, name))) throw new IOException("Unsafe or duplicate class identity");
+        return renames;
+    }
+
+    private static void writeKeptMembers(Path output, dev.classrevive.transforms.ClassRenamer.MemberPlan members,
+                                         dev.classrevive.transforms.PortableNames.Plan portable) throws IOException {
+        var text = new StringBuilder();
+        members.kept().forEach((key, reason) -> {
+            if (!(key.field() ? portable.fields() : portable.methods()).containsKey(key.name())) text.append(memberKey(key)).append('\t').append(reason).append('\n');
+        });
+        if (text.isEmpty()) return;
+        Files.createDirectories(output.resolve(CASE_DIRECTORY));
+        Files.writeString(output.resolve(CASE_DIRECTORY).resolve(KEPT_MEMBERS),
+            "# Phase 2BW: member names that are no Java identifiers, left unchanged (member<TAB>reason)\n" + text, StandardOpenOption.CREATE_NEW);
+    }
+
+    /** The libraries the sources are compiled against: the user's, or copies with the names the sources use. */
+    private List<Path> libraries = List.of();
 
     /** Phase 2DK: whether the classes the engines read carry inferred names. */
     private boolean inferring;
@@ -794,7 +847,7 @@ public final class DecompilationJob {
 
     static String caseRenameSummary(Map<String,String> renames) {
         var text = new StringBuilder("Portable class names: ").append(renames.size())
-            .append(" class(es) renamed because their names differed only in letter case or were no Java identifiers (references rewritten; mapping in ")
+            .append(" class(es) renamed because their names differed only in letter case or were names Java cannot write (references rewritten; mapping in ")
             .append(CASE_DIRECTORY).append("/mapping.txt and report.json):\n");
         int shown = 0;
         for (var entry : renames.entrySet()) {
