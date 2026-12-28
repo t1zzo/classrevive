@@ -40,7 +40,7 @@ Then ask in plain words: *"Decompile C:\samples\app.jar and tell me what it send
 
 | Tool | What it does |
 |---|---|
-| `identify` | Says what a file is and whether it holds Java; names obfuscation in a `.jar` or `.class` |
+| `identify` | Says what a file, or a folder of class files, is and whether it holds Java; names obfuscation in a `.jar` or `.class` |
 | `decompile` | Runs the engines, undoes recognized obfuscation, recompiles and compares. A long job returns a job id |
 | `job_status`, `cancel_job` | Follow or stop a job |
 | `overview` | Trust levels, engines, obfuscation, entry points, packages, missing libraries |

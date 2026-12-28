@@ -142,10 +142,11 @@ tasks.register<JavaExec>("scoreboard") {
 // The distribution carries only these user documents, never the whole docs/ folder. The desktop application opens
 // docs/guia-iniciante.md from it, and obfuscation reports cite docs/obfuscation-detection.md.
 val publicDocs = listOf("README.md", "getting-started.md", "guia-iniciante.md", "cli-reference.md", "benchmarks.md", "status.md",
-    "reports.md", "mcp.md", "obfuscation-detection.md", "dynamic-diagnostics.md", "pass-sdk.md", "sandbox.md", "behavior-protocol.md",
+    "reports.md", "mcp.md", "portable-names.md", "obfuscation-detection.md", "generic-deobfuscation.md",
+    "control-flow.md", "radon-yguard.md", "zelix-klassmaster.md", "inferred-names.md", "jd-core.md",
+    "dynamic-diagnostics.md", "pass-sdk.md", "sandbox.md", "behavior-protocol.md",
     "images/desktop-class-dark.png", "images/desktop-class-dark-pt-BR.png", "images/desktop-overview-dark.png",
-    "images/desktop-compare-light.png",
-    "portable-names.md")
+    "images/desktop-compare-light.png")
 publicDocs.forEach { check(rootProject.file("docs/$it").isFile) { "Public document docs/$it is missing" } }
 distributions {
     main {

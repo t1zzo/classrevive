@@ -30,9 +30,9 @@ final class Tools {
         this.options = options;
         String result = "Absolute path of the result folder decompile gave", type = "Class name: a.b.C, a.b.C$Nested or a unique simple name";
         add("identify", "Identify a file", "Say what a file is, from its bytes: class, jar, Spring Boot, war, Android app, an exe with Java inside or something else, and whether it can be decompiled. Also names obfuscation in a .jar or .class.", true, this::identify,
-            required("path", "string", "Absolute path of the file"));
+            required("path", "string", "Absolute path of the file, or of a folder of class files"));
         add("decompile", "Decompile", "Recover the Java sources of a file with several engines, undo recognized obfuscation, recompile and compare with the original bytecode. Returns the overview of the result, or a job id for job_status when it takes longer than wait_seconds. Never overwrites: each job writes a new folder.", false, this::decompile,
-            required("path", "string", "Absolute path of a .jar, .class, .war, .jmod, .apk, .dex, .aab or other file that holds Java"),
+            required("path", "string", "Absolute path of a .jar, .class, .war, .ear, .jmod, .aar, .apk, .dex, .aab, .tar.gz or other file that holds Java, or of a folder of class files such as build/classes"),
             optional("output", "string", "Absolute path of a new folder for the result. Default: a new one in the server's results folder"),
             optional("engines", "string", "Comma-separated: cfr, vineflower, procyon, jadx, or all. More engines: better and slower. Default: cfr,vineflower"),
             optional("classpath", "strings", "Absolute paths of up to 16 library jars the file needs to compile"),
@@ -156,7 +156,8 @@ final class Tools {
     }
     private Path input(Args args) throws IOException {
         Path path = options.allowed(args.text("path"));
-        if (Files.isDirectory(path)) throw new Problem("This is a folder, not a file: " + path);
+        if (InputIdentifier.classFolder(path)) return path;
+        if (Files.isDirectory(path)) throw new Problem("This folder is not one program (no class files in folders below it, or jars at its top). Give one file: " + path);
         if (!Files.isRegularFile(path)) throw new Problem("File not found: " + path);
         return path;
     }

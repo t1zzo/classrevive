@@ -1,110 +1,119 @@
 # ClassRevive
 
-**Retrouvez du Java lisible à partir de code compilé, et mesurez quelle part en est juste.**
+**Retrouvez du Java lisible à partir de code compilé, et sachez quelle part en est juste.**
 
 [English](README.md) | [Português (Brasil)](README.pt-BR.md) | [Español](README.es.md) | [Italiano](README.it.md) | Français
 
+[Télécharger](https://github.com/t1zzo/classrevive/releases/latest) · [Premiers pas](docs/getting-started.md) · [Pour les agents IA](docs/mcp.md) · [Ligne de commande](docs/cli-reference.md) · [Nouveautés](CHANGELOG.md)
+
 ![L'application de bureau ClassRevive affichant une classe Gson décompilée : l'arborescence des paquets à gauche, le code retenu avec une pastille verte d'aller-retour à côté de chaque méthode au centre, et le niveau de confiance et les preuves de la classe à droite](docs/images/desktop-class-dark.png)
 
-ClassRevive exécute quatre décompilateurs Java reconnus (CFR, Vineflower, Procyon et JADX) sur un `.class`, un `.jar`, un APK Android ou un exécutable contenant un jar. Il recompile chaque résultat avec javac, le compare au bytecode d'origine et retient, fichier par fichier et méthode par méthode, la version que les preuves soutiennent. Chaque classe reçoit un niveau de confiance que vous pouvez vérifier, dans une application de bureau ou en ligne de commande.
+Un décompilateur vous donne du Java qui a l'air juste. ClassRevive le vérifie. Il lance quatre décompilateurs (CFR, Vineflower, Procyon et JADX), recompile ce qu'ils ont écrit, compare chaque méthode au bytecode d'origine et garde la version que les preuves soutiennent. Chaque classe porte un niveau de confiance :
+
+| Niveau | Signification |
+|---|---|
+| `EXACT` | Se recompile avec toutes les signatures, et chaque corps de méthode est identique ou équivalent à l'original |
+| `CLOSE` | Toutes les signatures correspondent, mais certains corps diffèrent après recompilation |
+| `PER_FILE` | Le résultat complet ne compile pas ; le fichier de cette classe compile, avec les classes d'origine |
+| `PARTIAL` | Il manque des signatures, ou les corps n'ont pas été recompilés |
+| `UNVERIFIED` | Non recompilée : son fichier a des erreurs de compilation ou n'existe pas |
+
+Utilisez-le depuis une application de bureau, la ligne de commande ou un agent IA. Il tourne sur votre ordinateur et **n'exécute jamais le code qu'il analyse**.
 
 > La documentation de référence est en anglais ; ce README est traduit. En cas de différence, la version anglaise fait foi.
 
-## Ce qu'il fait
-
-- **Décompile avec quatre moteurs et choisit par fichier et par méthode.** Chaque moteur s'exécute dans sa propre JVM. Les candidats sont classés selon qu'ils se recompilent ou non, le nombre de signatures structurelles qui correspondent à l'original et le nombre de corps de méthode qui reviennent identiques ou équivalents après recompilation.
-- **Vérifie au lieu de deviner.** Chaque résultat indique ce qui a été mesuré : recompilation, signatures par classe, un aller-retour par méthode. Les résultats partiels conservent un listing lisible du bytecode de ce qui n'a pas pu être récupéré.
-- **Gère les entrées difficiles.** Jars multi-release, noms de classe qui ne diffèrent que par la casse, exécutables qui embarquent un jar, ensembles de jars, fichiers APK et dex Android (convertis avec dex2jar).
-- **Détecte l'obfuscation et en défait une partie.** Un profil statique nomme les techniques et l'obfuscateur qu'elles désignent, avec un score et les raisons. Trois obfuscateurs open source (Skidfuscator, Aidsfuscator et Radon) ainsi que Zelix KlassMaster 27 sont inversés automatiquement, et les flags de prédicats opaques de Zelix KlassMaster dont on prouve qu'ils sont constants sont simplifiés.
-- **N'exécute jamais le code qu'il analyse.** Les classes analysées ne sont jamais initialisées et leurs méthodes ne sont jamais appelées. Voir [Sécurité](#sécurité-et-usage-responsable) pour la limite exacte.
-
-## Ce qu'il ne fait pas
-
-- Il ne prouve pas que le programme récupéré se comporte comme l'original. Le comportement est toujours signalé comme `NOT_VERIFIED`.
-- Il ne peut pas restituer ce que la compilation a supprimé : commentaires, mise en forme et souvent noms des variables locales.
-- Il ne retrouve pas les noms d'origine supprimés par un obfuscateur. Vous pouvez fournir le fichier de correspondance de l'obfuscateur (ProGuard, R8, yGuard), ou demander des noms déduits (`--infer-names`), signalés comme des suppositions avec leurs preuves.
-- Recompiler des fichiers de classe produits pour Java 22 ou une version ultérieure demande un JDK de cette version installé à côté du JDK 21 ([comment il est trouvé](docs/getting-started.md#java-22-and-newer)). Sans lui, ils sont décompilés mais pas vérifiés.
-- Ce n'est ni un antivirus ni un bac à sable. Ses JVM auxiliaires isolent les pannes, pas le code hostile.
-- Il ne décompile pas le code natif en Java. Les bibliothèques natives embarquées peuvent faire l'objet d'un premier examen, éventuellement avec un Ghidra que vous installez vous-même.
-
 ## Démarrage rapide
 
-**Prérequis :** un **JDK** Java 21 (pas seulement un JRE), car ClassRevive utilise javac pour vérifier ses résultats. [Eclipse Temurin 21](https://adoptium.net) fonctionne sous Windows, Linux et macOS. `java -version` doit afficher 21.
+Il faut un **JDK** Java 21 (un JRE ne suffit pas), car ClassRevive utilise javac pour vérifier ses résultats. [Eclipse Temurin 21](https://adoptium.net) fonctionne sous Windows, Linux et macOS.
 
-1. Téléchargez le zip de la dernière version depuis la [page Releases](https://github.com/t1zzo/classrevive/releases) et décompressez-le où vous voulez.
-2. Ouvrez l'application de bureau :
+Téléchargez le zip de la [dernière version](https://github.com/t1zzo/classrevive/releases/latest), décompressez-le où vous voulez et choisissez :
 
-   ```bash
-   bin/classrevive-gui
-   ```
+**Bureau.** Ouvrez `bin/classrevive-gui` (sous Windows, double-cliquez sur `bin\classrevive-gui.bat`), déposez un fichier dans la fenêtre et appuyez sur **F5**.
 
-   Sous Windows, double-cliquez sur `bin\classrevive-gui.bat`. Ouvrez ou déposez un `.jar`, appuyez sur **F5** pour décompiler et lisez chaque classe avec son niveau de confiance.
-3. Ou utilisez la ligne de commande :
+**Ligne de commande.**
 
-   ```bash
-   bin/classrevive decompile app.jar --engines all
-   ```
-
-   Cela crée un nouveau dossier `app-classrevive/` : le code retenu dans `selection/sources/`, une carte de confiance dans `report.html`, un projet pour IDE dans `project/` et la sortie brute de chaque moteur à côté. Les dossiers existants ne sont jamais écrasés.
-
-`classrevive --help` liste toutes les commandes et `classrevive help decompile` en explique une. Pour compiler à partir des sources, lancez `./gradlew :cli:installDist` avec le JDK 21 ; les lanceurs se trouvent dans `modules/cli/build/install/classrevive/bin/`.
-
-Vous débutez en décompilation ? Lisez [Getting started](docs/getting-started.md) (en anglais), ou le [guia para iniciantes](docs/guia-iniciante.md) en portugais.
-
-## Fonctionnalités
-
-| Domaine | Ce que vous obtenez | Documentation |
-|---|---|---|
-| Application de bureau | Explorateur de paquets et de classes avec filtre de confiance, bytecode avant toute décompilation, progression en direct avec annulation, un verdict en langage clair, confiance par classe et marques d'aller-retour par méthode, erreurs de javac soulignées, comparaison des moteurs côte à côte, recherche des utilisations et hiérarchie des appels, aller à une classe, recherche dans le code, export en projet pour IDE, thèmes sombre et clair, anglais et portugais | [Getting started](docs/getting-started.md#4-the-desktop-application) |
-| Sélection vérifiée | Recompilation, signatures structurelles, aller-retour par méthode, hybrides bornés, réparations du code guidées par le compilateur, composition par méthode entre moteurs | [Architecture](ARCHITECTURE.md#selection-and-composition) |
-| Cinquième moteur optionnel | JD-Core, depuis un jar que vous fournissez (GPL-3.0, jamais inclus ni téléchargé) ; il ne tourne que sur demande, et son résultat n'est gardé que s'il n'est pas moins bon que celui des quatre moteurs | [JD-Core](docs/jd-core.md) (en anglais) |
-| Entrées | `.class`, `.jar`, jars multi-release, exécutables contenant un jar, ensembles de jars, jars Spring Boot, `.war`, `.jmod`, Android `.apk`, `.dex`, `.aab`, `.apks`, `.xapk`, `.apkm` | [Référence de la CLI](docs/cli-reference.md#executables-bundles-and-android-inputs) |
-| Bibliothèques manquantes | Fournissez vos propres jars avec `--classpath` ; sinon, des substituts déduits permettent au résultat de compiler, et celui-ci est signalé comme reposant sur des stubs | [Référence de la CLI](docs/cli-reference.md#selection-evidence-and-limits) |
-| Obfuscation | Profil statique des techniques et hypothèses d'obfuscateur avec scores ; inversion de Skidfuscator, Aidsfuscator, Radon et Zelix KlassMaster 27 ; une passe générale de simplification du flot de contrôle ; simplification des flags de prédicats opaques ; passes optionnelles de décodage des constantes et des chaînes | [Détection de l'obfuscation](docs/obfuscation-detection.md) |
-| Renommage | Alias lisibles, fichiers de correspondance explicites, une correspondance ProGuard/R8 ou un journal yGuard pour restaurer les noms d'origine lorsque c'est sûr, et des noms déduits optionnels signalés avec leurs preuves | [Référence de la CLI](docs/cli-reference.md#rename-experimental) |
-| Diagnostics | Indices statiques de réflexion, de chargement de classes, d'invokedynamic et de cryptographie ; empreinte du compilateur ; reconnaissance des bibliothèques embarquées ; premier examen optionnel des bibliothèques natives avec Ghidra | [Référence de la CLI](docs/cli-reference.md#diagnose) |
-| Rapports | `report.txt`, `report.json` (schéma v1), une carte de confiance autonome `report.html`, export en projet pour IDE | [Format des rapports](docs/reports.md) |
-| Mesure | Commande de benchmark, un tableau des scores sur des bibliothèques de Maven Central vérifiées par hash, et un laboratoire des échecs qui transforme les échecs en tests de non-régression | [Benchmarks](docs/benchmarks.md) |
-
-## Comment ça marche
-
-```text
-entrée (.class / .jar / .apk / .exe)
-  │  prise en charge bornée : lue comme des données, jamais extraite ni exécutée
-  ▼
-normalisation ── dex2jar pour Android · noms portables · version de base des jars multi-release
-  │
-  ▼
-diagnostic ── profil d'obfuscation ; inverse un obfuscateur reconnu (contrôlé par le vérificateur de la JVM)
-  │
-  ▼
-CFR · Vineflower · Procyon · JADX        chacun dans sa propre JVM auxiliaire
-  │
-  ▼
-javac dans une JVM auxiliaire ── signatures par classe · aller-retour par méthode
-  │
-  ▼
-sélection ── classement · hybrides · réparations du code · composition par méthode
-  │
-  ▼
-code retenu + report.html / report.json + projet pour IDE (+ bytecode de secours)
+```bash
+bin/classrevive decompile app.jar --engines all
 ```
 
-Les détails, y compris ce que chaque étape refuse de faire, se trouvent dans [ARCHITECTURE.md](ARCHITECTURE.md) (en anglais).
+Un nouveau dossier, `app-classrevive/`, reçoit les sources (`selection/sources/`), un projet pour IDE (`project/`) et une carte de confiance à ouvrir dans un navigateur (`report.html`). Les dossiers existants ne sont jamais écrasés.
+
+**Agent IA.** Avec Claude Code, par exemple :
+
+```bash
+claude mcp add classrevive -- /path/to/classrevive/bin/classrevive mcp
+```
+
+Demandez ensuite : *« Décompile C:\samples\app.jar et dis-moi ce qu'il envoie sur le réseau. »* Autres clients : [ClassRevive pour les agents IA](docs/mcp.md).
+
+Pour compiler depuis les sources, lancez `./gradlew :cli:installDist` avec le JDK 21 ; les lanceurs se trouvent dans `modules/cli/build/install/classrevive/bin/`.
+
+## Pour les agents IA
+
+`classrevive mcp` est un serveur [Model Context Protocol](https://modelcontextprotocol.io) avec 16 outils : décompiler, chercher, lire le source et le bytecode côte à côte, trouver les usages et les appelants, voir ce qu'un programme atteint en dehors de lui-même, renommer des classes.
+
+L'un d'eux règle le problème posé par un modèle qui réécrit du code décompilé : un code faux peut aussi être agréable à lire. `check_source` prend la version du modèle pour une classe, la compile avec les autres classes d'origine du programme et compare chaque méthode au bytecode d'origine :
+
+```text
+COMPILES, NOT PROVED: 1 of 5 methods differ.
+DIFFERENT demo.Greeter.twice(I)I
+    first difference at normalized instruction 1; original: [iload 1, int 2, imul, ireturn]; recompiled: [iload 1, int 3, imul, ireturn]
+```
+
+L'agent corrige la méthode et recommence jusqu'à ce que la réponse soit `PROVED`. Installation, outils et sécurité : [docs/mcp.md](docs/mcp.md).
+
+## Ce qu'il ouvre
+
+| Entrée | Remarques |
+|---|---|
+| `.class`, `.jar` | Jars multi-release, jars contenant des bibliothèques, classes dont les noms ne diffèrent que par la casse |
+| Un dossier de classes | `build/classes`, `target/classes`, un jar décompressé : un seul programme |
+| `.war`, `.ear`, jars Spring Boot | Les classes de l'application elle-même, vérifiées avec les bibliothèques qu'elle embarque |
+| `.jmod`, images jlink et jpackage | Les modules du programme, lus dans le fichier `lib/modules` de l'image |
+| `.apk`, `.dex`, `.aab`, `.apks`, `.xapk`, `.apkm`, `.aar` | Le code Dalvik est converti avec dex2jar |
+| `.zip`, `.tar`, `.tar.gz` | Avec des jars ou des classes à l'intérieur |
+| `.exe` et autres exécutables | Quand un jar s'y trouve (Launch4j, exe4j, JSmooth) |
+
+`classrevive identify <fichier>` dit ce qu'est n'importe quel fichier et s'il contient du Java. Détails : [entrées](docs/cli-reference.md#executables-bundles-and-android-inputs).
+
+## Code obfusqué
+
+ClassRevive nomme les techniques qu'il voit et l'obfuscateur qu'elles désignent, avec un score et les raisons, et défait ce qu'il peut avant de décompiler :
+
+- **Par nom :** Skidfuscator, Aidsfuscator, Radon 2 et Zelix KlassMaster 27, quand le diagnostic est assez sûr.
+- **Par comportement, quel que soit l'outil :** chaînes chiffrées, nombres cachés et appels de méthode dissimulés derrière `invokedynamic`. Le décodeur est trouvé dans le programme et évalué par un petit interpréteur borné, jamais par la JVM. [Fonctionnement et limites](docs/generic-deobfuscation.md).
+- **Flot de contrôle :** méthodes aplaties, conditions constantes et code mort. [Détails](docs/control-flow.md).
+- **Noms que Java ne peut pas écrire :** classes cachées dans le package sans nom, classes appelées `if` ou `do`, méthodes comme `constructor-impl`. Ils sont renommés dans tout le programme à la fois, pour que le code puisse compiler. [Détails](docs/portable-names.md).
+- **Noms :** restaurés depuis un mapping ProGuard, R8 ou yGuard si vous en avez un ; sinon déduits avec `--infer-names` et marqués comme des suppositions.
+
+Chaque classe réécrite est contrôlée par le vérificateur de la JVM sans être initialisée. Les quatre inversions par nom sont les mieux testées ; l'inversion générique refuse d'agir sans preuve claire, si bien que certaines entrées restent telles quelles.
+
+## Tout le reste
+
+| Domaine | Ce que vous obtenez |
+|---|---|
+| Application de bureau | Explorateur de classes avec filtre de confiance, progression en direct, marques par méthode, comparaison côte à côte des moteurs, usages, hiérarchie d'appels, recherche, thèmes clair et sombre, anglais et portugais ([guide](docs/getting-started.md#4-the-desktop-application)) |
+| Mieux qu'un seul moteur | Fichiers et méthodes de différents moteurs combinés, erreurs de compilation réparées dans le corps des méthodes, chaque changement gardé seulement si les preuves s'améliorent ([comment](ARCHITECTURE.md#selection-and-composition)) |
+| Bibliothèques manquantes | Fournissez les vôtres avec `--classpath` ; sinon des remplaçantes sont déduites et le résultat le signale ([limites](docs/cli-reference.md#selection-evidence-and-limits)) |
+| Diagnostic | Indices de réflexion, de chargement de classes et de cryptographie, empreinte du compilateur, bibliothèques connues, tri facultatif du code natif avec Ghidra ([diagnose](docs/cli-reference.md#diagnose)) |
+| Rapports | Texte, JSON au schéma stable et carte HTML autonome ([format](docs/reports.md)) |
+| Cinquième moteur | JD-Core, depuis un jar que vous fournissez ; utilisé seulement quand il n'est pas moins bon ([JD-Core](docs/jd-core.md)) |
 
 ## Benchmarks
 
-Le tableau des scores décompile de vraies bibliothèques open source téléchargées depuis Maven Central et vérifiées par SHA-256. Aucune règle de ClassRevive n'a été ajustée sur les deux ensembles de validation (*holdout*). Mesuré le 29/10/2026 avec ClassRevive 0.1.0-dev, avec les quatre moteurs plus la sélection combinée, sous Windows avec le JDK 21 :
+Le tableau des scores décompile de vraies bibliothèques open source téléchargées depuis Maven Central et vérifiées par SHA-256. Aucune règle de ClassRevive n'a été ajustée sur les deux ensembles de validation (*holdout*). Mesuré le 28/12/2026 avec ClassRevive 1.0.0, avec les quatre moteurs plus la sélection combinée, sous Windows avec le JDK 21 :
 
 | Ensemble | Bibliothèques | Compilent en entier | Signatures | Corps, bibliothèque entière | Corps, avec crédit par fichier |
 |---|---:|---:|---:|---:|---:|
 | `holdout` | 3 | 3/3 | 2 372/2 375 (99,8 %) | 1 752/1 765 (99,2 %) | 1 752/1 765 (99,2 %) |
-| `holdout2` | 13 | 5/13 | 21 583/52 080 (41,4 %) | 8 774/38 445 (22,8 %) | 35 899/38 445 (93,3 %) |
+| `holdout2` | 13 | 5/13 | 21 583/52 080 (41,4 %) | 8 774/38 445 (22,8 %) | 35 972/38 445 (93,5 %) |
 
 - **Compilent en entier** : le code retenu de toute la bibliothèque compile avec javac par rapport aux dépendances qu'elle déclare. Sur `holdout2`, il reste encore de 1 à 33 erreurs javac à 8 bibliothèques sur 13.
 - **Signatures** : classes, champs et méthodes dont la structure correspond à l'original, comptés sur les classes émises par javac ; une bibliothèque qui ne compile pas y contribue peu.
 - **Corps, bibliothèque entière** : corps de méthode identiques ou équivalents à l'original après recompilation, comptés uniquement pour les bibliothèques qui compilent en entier. Le dénominateur est l'ensemble des corps de méthode de l'original.
 - **Corps, avec crédit par fichier** : même chose, mais chaque fichier d'une bibliothèque qui ne compile pas est aussi compilé seul par rapport aux classes d'origine, et ses corps comptent lorsque ce fichier compile. Cela mesure quelle part du code est juste fichier par fichier, pas un programme que vous pouvez reconstruire.
+
+Le meilleur moteur seul, Vineflower, atteint 31 408/38 445 (81,6 %) selon cette dernière mesure, sur `holdout2`.
 
 Aucun de ces chiffres ne mesure le comportement, et ils ne disent rien de certain sur d'autres entrées, en particulier les entrées obfusquées.
 
@@ -117,6 +126,40 @@ Reproduisez-les avec une copie du dépôt et le JDK 21 :
 
 Chaque exécution écrit `build/scoreboard/<set>-<timestamp>/benchmark.md`. Les chiffres par bibliothèque, l'ensemble `dev` et la façon de lire chaque colonne se trouvent dans [docs/benchmarks.md](docs/benchmarks.md) (en anglais).
 
+## Ce qu'il ne fait pas
+
+- **Il ne prouve pas le comportement.** Un bytecode identique est un indice fort, pas la preuve que le programme se comporte partout de la même façon. Les résultats indiquent toujours `NOT_VERIFIED` pour le comportement.
+- **Il ne ramène pas ce que la compilation a jeté :** les commentaires, la mise en forme, souvent les noms des variables locales, et les noms supprimés par un obfuscateur.
+- **Ce n'est ni un antivirus ni un bac à sable.** Ses processus auxiliaires contiennent les pannes, pas le code hostile.
+- **Il ne transforme pas le code natif en Java.** Les programmes compilés à l'avance (GraalVM native-image) ne contiennent pas de bytecode à retrouver.
+- Les classes produites pour Java 22 ou plus récent ne sont vérifiées que si un JDK de cette version est aussi installé ([comment il est trouvé](docs/getting-started.md#java-22-and-newer)).
+
+## Comment ça marche
+
+```text
+entrée ── lue comme des données, jamais exécutée
+  │
+  ▼
+normaliser ── dex2jar pour Android · dossiers de classes et bibliothèques · noms portables
+  │
+  ▼
+diagnostiquer ── nommer l'obfuscation ; inverser ce qui est reconnu ou prouvé
+  │
+  ▼
+CFR · Vineflower · Procyon · JADX ── chacun dans son processus
+  │
+  ▼
+javac ── signatures par classe · aller-retour par méthode
+  │
+  ▼
+choisir ── classer · mélanger les fichiers · réparer · combiner les méthodes · seulement ce qui n'est pas moins bon
+  │
+  ▼
+sources + report.html / report.json + projet pour IDE
+```
+
+Chaque étape, et ce qu'elle refuse de faire, est décrite dans [ARCHITECTURE.md](ARCHITECTURE.md).
+
 ## Sécurité et usage responsable
 
 ClassRevive n'exécute jamais le code qu'il analyse : aucune classe analysée n'est initialisée et aucune méthode analysée n'est appelée. Le bytecode est lu comme des données, et certaines passes évaluent du code constant pur dans un interpréteur statique borné. Après la réécriture du bytecode (par exemple lors de l'inversion d'un obfuscateur), les classes réécrites sont liées, jamais initialisées, dans une JVM auxiliaire séparée afin que le vérificateur de la JVM puisse les contrôler. Les décompilateurs, javac et les autres étapes lourdes s'exécutent dans des JVM auxiliaires séparées, avec des limites de temps, de mémoire et de sortie. Il s'agit d'une isolation des pannes, **pas d'un bac à sable du système d'exploitation** : analysez les fichiers délibérément hostiles dans une machine virtuelle.
@@ -127,13 +170,10 @@ Les noms d'obfuscateurs et de produits (Zelix KlassMaster, Allatori, DashO, Stri
 
 ## Documentation
 
-- [Getting started](docs/getting-started.md) · [Guia para iniciantes (portugais)](docs/guia-iniciante.md)
-- [Référence de la ligne de commande](docs/cli-reference.md)
-- [Architecture](ARCHITECTURE.md) et [état : ce qui fonctionne et ce qui reste à faire](docs/status.md)
-- [Format des rapports](docs/reports.md) · [Détection de l'obfuscation](docs/obfuscation-detection.md) · [Simplification du flot de contrôle](docs/control-flow.md) · [Radon et yGuard](docs/radon-yguard.md) · [Zelix KlassMaster 27](docs/zelix-klassmaster.md) · [Noms déduits](docs/inferred-names.md) · [Diagnostics de liaison dynamique](docs/dynamic-diagnostics.md)
-- [Benchmarks](docs/benchmarks.md) · [Journal des modifications](CHANGELOG.md)
-- Expérimental : [API des passes](docs/pass-sdk.md), [bac à sable](docs/sandbox.md), [protocole de comportement](docs/behavior-protocol.md)
-
+- **Utiliser :** [Premiers pas](docs/getting-started.md) · [Ligne de commande](docs/cli-reference.md) · [Agents IA](docs/mcp.md) · [Rapports](docs/reports.md)
+- **Obfuscation :** [Détection](docs/obfuscation-detection.md) · [Inversion générique](docs/generic-deobfuscation.md) · [Flot de contrôle](docs/control-flow.md) · [Radon et yGuard](docs/radon-yguard.md) · [Zelix KlassMaster 27](docs/zelix-klassmaster.md) · [Noms déduits](docs/inferred-names.md)
+- **Le projet :** [Architecture](ARCHITECTURE.md) · [État](docs/status.md) · [Benchmarks](docs/benchmarks.md) · [Nouveautés](CHANGELOG.md)
+- **Expérimental :** [API des passes](docs/pass-sdk.md) · [Bac à sable](docs/sandbox.md) · [Protocole de comportement](docs/behavior-protocol.md)
 
 ## Contribuer
 
