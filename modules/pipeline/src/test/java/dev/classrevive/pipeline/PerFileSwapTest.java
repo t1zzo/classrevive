@@ -3,9 +3,12 @@ package dev.classrevive.pipeline;
 import dev.classrevive.engine.*;
 import dev.classrevive.verification.ClassRoundTrip;
 import dev.classrevive.verification.MethodRoundTrip;
+import dev.classrevive.verification.PartialRoundTrip;
+import java.io.IOException;
 import java.nio.file.*;
 import java.time.Duration;
 import java.util.*;
+import java.util.concurrent.*;
 import java.util.zip.*;
 import javax.tools.ToolProvider;
 import org.junit.jupiter.api.Test;
@@ -107,6 +110,48 @@ class PerFileSwapTest {
         assertTrue(new PerFileSwap.Measure(2, 2).dominates(new PerFileSwap.Measure(1, 2)));
         assertFalse(new PerFileSwap.Measure(2, 1).dominates(new PerFileSwap.Measure(1, 2)), "more classes but fewer bodies is no swap");
         assertFalse(new PerFileSwap.Measure(1, 2).dominates(new PerFileSwap.Measure(1, 2)), "a tie keeps the selected version");
+    }
+
+    @Test void enginesAreMeasuredAtOnceAndReportedInOrder() throws Exception {
+        // The first trial can only end after the second one did, so one after the other would never finish.
+        var secondDone = new CountDownLatch(1);
+        var trials = List.of(trial("alpha"), trial("beta"));
+        var results = PerFileSwap.measureAll(trials, trial -> {
+            try {
+                if (trial.engine().equals("alpha")) assertTrue(secondDone.await(30, TimeUnit.SECONDS), "beta ran while alpha was still running");
+            } catch (InterruptedException error) { throw new IOException(error); }
+            secondDone.countDown();
+            return new PartialRoundTrip.Result(trial.engine().length(), 0, 0, true, List.of());
+        });
+        assertEquals(List.of(5, 4), results.stream().map(PartialRoundTrip.Result::files).toList(), "the trials' order, not the order they ended in");
+        assertEquals(List.of(), PerFileSwap.measureAll(List.of(), trial -> { throw new AssertionError("nothing to measure"); }));
+    }
+
+    @Test void aFailedMeasureStopsTheOthers() {
+        // beta would sleep for a minute: it is interrupted (or never started), and measureAll returns only once it is over.
+        var running = new java.util.concurrent.atomic.AtomicInteger();
+        var error = assertTimeout(Duration.ofSeconds(30), () -> assertThrows(IOException.class,
+            () -> PerFileSwap.measureAll(List.of(trial("alpha"), trial("beta")), trial -> {
+                if (trial.engine().equals("alpha")) throw new IOException("alpha failed");
+                running.incrementAndGet();
+                try { Thread.sleep(60_000); } catch (InterruptedException stopped) { /* expected */ } finally { running.decrementAndGet(); }
+                return null;
+            })));
+        assertEquals("alpha failed", error.getMessage());
+        assertEquals(0, running.get(), "nothing is left running");
+    }
+
+    @Test void whenTwoEnginesRecoverTheSameTheFirstByNameIsTaken() throws Exception {
+        var out = directory.resolve("tie");
+        var job = new DecompilationJob().runVerified(fixture(), out, List.of(
+            writer("alpha", Map.of("demo/X.java", X_SWAPPED, "demo/Y.java", Y_BROKEN)),
+            writer("gamma", Map.of("demo/X.java", X_ORIGINAL, "demo/Y.java", Y_BROKEN)),
+            writer("beta", Map.of("demo/X.java", X_ORIGINAL, "demo/Y.java", Y_BROKEN))), Duration.ofSeconds(60));
+        assertEquals("beta", job.selection().provenance().get("demo/X.java"), Files.readString(out.resolve("selection/selection.txt")));
+    }
+
+    private PerFileSwap.Trial trial(String engine) {
+        return new PerFileSwap.Trial(engine, Set.of(), directory.resolve(engine), directory.resolve(engine + "-work"));
     }
 
     /** An engine that copies prepared sources into its output through a single-file Java program (no target class is run). */

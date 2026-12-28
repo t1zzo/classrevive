@@ -1,5 +1,6 @@
 package dev.classrevive.pipeline;
 
+import dev.classrevive.engine.WorkerConcurrency;
 import dev.classrevive.model.ClassInfo;
 import dev.classrevive.selection.NestingForms;
 import dev.classrevive.selection.SelectionResult;
@@ -13,6 +14,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.time.Duration;
 import java.util.*;
+import java.util.concurrent.*;
 
 /**
  * Phase 2DR: when the selected sources do not compile as a whole, what they deliver is measured file by file (Phase 2BP):
@@ -27,6 +29,9 @@ import java.util.*;
  * least as good on both measures (classes compiling on their own, bodies identical or equivalent) and better on one. The
  * swapped sources are then verified as a whole and file by file, and kept only by the never-worse rule of Phase 2DP: at
  * least as good on every measure and better on one. Nothing is tuned to a sample.
+ *
+ * <p>The engines' versions are measured at once, at most {@link WorkerConcurrency#limit()} at a time. Each writes
+ * only under its own folder, and the choice is made afterwards in engine order, so it does not depend on which ends first.
  */
 final class PerFileSwap {
     static final String DIRECTORY = "per-file-swap";
@@ -42,6 +47,10 @@ final class PerFileSwap {
     }
     /** A family taken whole from {@code engine}: its files and its measure before (selected) and after (that engine's). */
     record Swap(String family, String engine, List<String> files, Measure before, Measure after) {}
+    /** One engine's versions to measure: the families tried, their copied {@code sources}, and the folder of the measure. */
+    record Trial(String engine, Set<String> families, Path sources, Path work) {}
+    /** Measures one trial; null when the originals' release cannot be compiled. */
+    interface Meter { PartialRoundTrip.Result measure(Trial trial) throws IOException; }
     record Plan(List<Swap> swaps, TreeMap<String,Path> files, TreeMap<String,String> origins) {}
     /** The selection and per-file round trip the job keeps, and the text recorded in selection.txt and report.txt. */
     /** {@code json}: the stage as report.json records it (Phase 2DV). */
@@ -62,6 +71,7 @@ final class PerFileSwap {
         var best = new TreeMap<String,Measure>(); var pick = new TreeMap<String,String>();
         for (var family : families.keySet()) best.put(family, before.getOrDefault(family, new Measure(0, 0)));
         var trees = new TreeMap<String,TreeMap<String,Path>>();
+        var trials = new ArrayList<Trial>();
         for (var engine : new TreeMap<>(candidates).entrySet()) {
             var theirs = inventory(engine.getValue());
             trees.put(engine.getKey(), theirs);
@@ -79,12 +89,16 @@ final class PerFileSwap {
             Path root = Files.createDirectories(work.resolve(engine.getKey()));
             Path sources = root.resolve("sources");
             copy(tried, sources);
-            var measured = new PartialRoundTrip().measure(sources, root.resolve("per-file"), originals, timeout, dependencies, classes);
+            trials.add(new Trial(engine.getKey(), families(tried.keySet()).keySet(), sources, root.resolve("per-file")));
+        }
+        var results = measureAll(trials, trial -> new PartialRoundTrip().measure(trial.sources(), trial.work(), originals, timeout, dependencies, classes));
+        for (int i = 0; i < trials.size(); i++) {
+            var measured = results.get(i);
             if (measured == null) continue;
             var after = measures(measured.classes());
-            for (var family : families(tried.keySet()).keySet()) {
+            for (var family : trials.get(i).families()) {
                 var value = after.getOrDefault(family, new Measure(0, 0));
-                if (value.dominates(best.get(family))) { best.put(family, value); pick.put(family, engine.getKey()); }
+                if (value.dominates(best.get(family))) { best.put(family, value); pick.put(family, trials.get(i).engine()); }
             }
         }
         var files = new TreeMap<>(mix); var origins = new TreeMap<>(provenance);
@@ -96,6 +110,29 @@ final class PerFileSwap {
             swaps.add(new Swap(choice.getKey(), choice.getValue(), members, before.getOrDefault(choice.getKey(), new Measure(0, 0)), best.get(choice.getKey())));
         }
         return new Plan(swaps, files, origins);
+    }
+
+    /** The trials measured at once, at most {@link WorkerConcurrency#limit()} at a time; results in the trials' order. */
+    static List<PartialRoundTrip.Result> measureAll(List<Trial> trials, Meter meter) throws IOException {
+        if (trials.isEmpty()) return List.of();
+        var tasks = new ArrayList<Future<PartialRoundTrip.Result>>();
+        var results = new ArrayList<PartialRoundTrip.Result>();
+        try (var executor = Executors.newFixedThreadPool(Math.min(WorkerConcurrency.limit(), trials.size()))) {
+            try {
+                for (var trial : trials) tasks.add(executor.submit(() -> meter.measure(trial)));
+                for (var task : tasks) results.add(task.get());
+            } catch (ExecutionException error) {
+                tasks.forEach(task -> task.cancel(true));
+                if (error.getCause() instanceof IOException io) throw io;
+                if (error.getCause() instanceof RuntimeException runtime) throw runtime;
+                throw new IOException("Per-file swap measurement failed", error.getCause());
+            } catch (InterruptedException error) {
+                tasks.forEach(task -> task.cancel(true));
+                Thread.currentThread().interrupt();
+                throw new IOException("Per-file swap interrupted");
+            }
+        }
+        return results;
     }
 
     /**
