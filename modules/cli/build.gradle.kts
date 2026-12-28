@@ -144,7 +144,8 @@ tasks.register<JavaExec>("scoreboard") {
 val publicDocs = listOf("README.md", "getting-started.md", "guia-iniciante.md", "cli-reference.md", "benchmarks.md", "status.md",
     "reports.md", "mcp.md", "obfuscation-detection.md", "dynamic-diagnostics.md", "pass-sdk.md", "sandbox.md", "behavior-protocol.md",
     "images/desktop-class-dark.png", "images/desktop-class-dark-pt-BR.png", "images/desktop-overview-dark.png",
-    "images/desktop-compare-light.png")
+    "images/desktop-compare-light.png",
+    "portable-names.md")
 publicDocs.forEach { check(rootProject.file("docs/$it").isFile) { "Public document docs/$it is missing" } }
 distributions {
     main {

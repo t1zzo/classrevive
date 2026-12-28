@@ -26,7 +26,8 @@ final class Help {
 
             Decompiles .jar and .class files, recompiles the result and writes sources, evidence and an IDE project into a
             new folder. Also takes: Spring Boot jars, .war and .jmod (their class folder, with the bundled libraries on the
-            class path); Android .apk, .dex, .aab, .apks, .xapk and .apkm (converted to class files by dex2jar); and any
+            class path); a folder of class files such as build/classes; .ear, .aar, .tar and .tar.gz; the lib/modules file
+            of a jlink runtime image; Android .apk, .dex, .aab, .apks, .xapk and .apkm (converted to class files by dex2jar); and any
             other file, such as an .exe, identified from its bytes first.
 
               -o, --output <folder>       New result folder (one input), or the folder that receives one result folder per

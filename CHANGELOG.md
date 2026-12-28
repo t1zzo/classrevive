@@ -13,9 +13,23 @@ All notable changes to ClassRevive are listed here. The format follows [Keep a C
 
 - Generic reversal (`transform --passes generic`), independent of any obfuscator: string and number decoders applied to constants, tables a class initializer decodes, and `invokedynamic` sites linked by a bootstrap method of the jar are evaluated by a new bounded static interpreter and replaced by the constant, call or field access they give. Decoders keyed by the calling class and method are covered. The jar's code is never loaded or run. `decompile` applies it by itself when the diagnosis counts encrypted values or hidden calls and no dedicated reversal fits; before, those jars were only diagnosed. See `docs/generic-deobfuscation.md`.
 
+### Inputs
+
+- A folder of class files, such as a build's `build/classes` or `target/classes`, is decompiled as one program: classes are placed by their own names, and jars found below it join the class path. A folder of jars or of loose classes is still taken file by file.
+- New formats: `.ear` (the classes of its modules together, their libraries on the class path), `.aar`, `.tar`, `.tar.gz` and gzipped files, and the `lib/modules` file of a runtime image made by jlink or jpackage (the program's own modules, read without loading anything from the image).
+- A zip whose classes sit below a folder that is not their package, such as a zipped build folder, is read by the classes' own names.
+- A jar that carries its libraries as nested jars (Fabric and Forge mods, Eclipse's "jar in jar") gives them to the verifier, so its sources are checked against the real libraries.
+
 ### Performance
 
 - The per-file swap compiles the engines' versions at once, within the job's worker limit, instead of one engine after the other. It chooses the same versions; the step is shorter when the machine has processors free.
+
+### Recovery
+
+- Names Java source cannot write no longer keep a program from compiling: classes of the unnamed package used from a named one move to a package, reserved words used as class or package names get a suffix, a class named like a package moves aside, and members that are not private (Kotlin's `constructor-impl`) are renamed everywhere at once. Libraries given with `--classpath` are copied with the same names for the compiler. See `docs/portable-names.md`.
+- Private members used across nested classes that an obfuscator split into separate files, and synthetic members the compiler hides (Kotlin's default arguments), no longer keep files from compiling.
+- Two known gaps in engine output are closed when the class file proves what is missing: Kotlin 1.9 enums, whose entry list named an array the engines drop, and JADX lambdas that capture `this`. The corrected copies are in `engine-fixes/`; the engines' own output stays as written.
+- A jar with a `package-info` class and class names that differ only in letter case is decompiled; before, the job stopped.
 
 ## [0.5.0] - 2026-12-26
 

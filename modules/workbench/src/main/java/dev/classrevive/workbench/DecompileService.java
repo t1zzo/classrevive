@@ -23,8 +23,10 @@ public final class DecompileService {
             throw new IllegalArgumentException("--entry applies only to a bundle of jars, not to a .class or .jar input");
         DecompilationJob.VerifiedJob job;
         // Phase 2DY: an application archive (Spring Boot, war, jmod) brings its own libraries, like a bundle of jars.
-        var verdict = InputIdentifier.direct(request.input()) ? null : InputIdentifier.identify(request.input()).verdict();
-        if (verdict != null && (request.entry() != null || verdict == InputIdentifier.Verdict.JAVA_BUNDLE
+        // So does a jar that carries library jars.
+        var identified = InputIdentifier.direct(request.input()) ? null : InputIdentifier.identify(request.input());
+        var verdict = identified == null ? null : identified.verdict();
+        if (verdict != null && (identified.carriesLibraries() || request.entry() != null || verdict == InputIdentifier.Verdict.JAVA_BUNDLE
                 || verdict == InputIdentifier.Verdict.JAVA_ARCHIVE_OTHER_LAYOUT)) {
             job = bundle(request, listener, output);
         } else {

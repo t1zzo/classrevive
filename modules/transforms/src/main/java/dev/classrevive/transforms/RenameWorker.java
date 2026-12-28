@@ -37,7 +37,7 @@ public final class RenameWorker {
                         String internal = new ClassReader(bytes).getClassName();
                         if (!name.equals(internal + ".class")) throw new IOException("Class entry path does not match its internal name");
                         // A member-only plan (Phase 2BW) moves no class, so descriptors pass through unchanged.
-                        boolean membersOnly = plan != null && plan.classes().isEmpty();
+                        boolean membersOnly = plan != null && (plan.classes().isEmpty() || plan.portable() != null);
                         if (!membersOnly && (internal.equals("module-info") || internal.equals("package-info") || internal.endsWith("/package-info")))
                             throw new IOException("Module and package descriptors are unsupported");
                         classes.put(internal, bytes);
@@ -49,7 +49,7 @@ public final class RenameWorker {
         }
         var result = plan == null
             ? new ClassRenamer().rename(classes, ClassRenamer.plan(classes.keySet()), true)
-            : new ClassRenamer().rename(classes, plan.classes(), plan.members(), true, plan.locals());
+            : new ClassRenamer().rename(classes, plan.classes(), plan.members(), true, plan.locals(), plan.portable());
         var outputs = new TreeMap<String, byte[]>();
         for (var entry : resources.entrySet()) {
             String name = entry.getKey(); byte[] bytes = entry.getValue();

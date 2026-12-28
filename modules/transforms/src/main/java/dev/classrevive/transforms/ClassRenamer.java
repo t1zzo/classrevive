@@ -41,6 +41,11 @@ public final class ClassRenamer {
     }
     /** {@code inferLocals} (Phase 2DK): also gives obfuscated local variable and parameter names, read from the LocalVariableTable, a name from their type. */
     public Result rename(Map<String,byte[]> classes,Map<String,String> requested,List<MemberRule> memberRules,boolean rewriteReflectionStrings,boolean inferLocals) {
+        return rename(classes,requested,memberRules,rewriteReflectionStrings,inferLocals,null);
+    }
+    /** {@code portable}: also the names of {@link PortableNames}, in this class set and in its references outside it; null for an explicit mapping only. */
+    public Result rename(Map<String,byte[]> classes,Map<String,String> requested,List<MemberRule> memberRules,boolean rewriteReflectionStrings,boolean inferLocals,
+                         PortableNames.Plan portable) {
         if(classes.isEmpty() || classes.size()>20000) throw new IllegalArgumentException("Require 1..20000 classes");
         if(memberRules.size()>50000) throw new IllegalArgumentException("Member rule limit exceeded");
         var mapping=new TreeMap<>(requested); var input=new TreeMap<String,byte[]>(); long total=0;
@@ -52,7 +57,7 @@ public final class ClassRenamer {
         }
         for(var entry:mapping.entrySet()) {
             String from=entry.getKey(),to=entry.getValue();
-            if(!input.containsKey(from) || !validTarget(to) || special(from) || special(to))
+            if(!input.containsKey(from) || !validTarget(to) || (special(from) || special(to)) && !(portable!=null && packageInfo(from) && packageInfo(to)))
                 throw new IllegalArgumentException("Invalid, missing or cross-package class mapping");
             for(String nested:input.keySet()) if(nested.startsWith(from+"$") &&
                 !mapping.getOrDefault(nested,nested).startsWith(to+"$"))
@@ -71,14 +76,19 @@ public final class ClassRenamer {
         var outputs=new HashSet<String>();
         for(String name:input.keySet()) if(!outputs.add(mapping.getOrDefault(name,name).toLowerCase(Locale.ROOT)))
             throw new IllegalArgumentException("Output class name collision");
-        var result=new TreeMap<String,byte[]>(); var remapper=new Renamer(mapping,expanded); int reflectionRewrites=0;
+        boolean names=portable!=null && !portable.isEmpty();
+        // A module descriptor names packages; it is rewritten with the classes only when every package stays where it is.
+        boolean moves=packages.entrySet().stream().anyMatch(entry->!entry.getKey().equals(entry.getValue()));
+        var opened=portable!=null && portable.nestAccess()?NestAccess.members(input):Set.<MemberKey>of();
+        var result=new TreeMap<String,byte[]>(); var remapper=new Renamer(mapping,expanded,input.keySet(),portable); int reflectionRewrites=0;
         for(var entry:input.entrySet()) {
-            if(mapping.isEmpty() && expanded.isEmpty() && !inferLocals) { result.put(entry.getKey(),entry.getValue()); continue; }
+            if(mapping.isEmpty() && expanded.isEmpty() && !inferLocals && !names) { result.put(entry.getKey(),entry.getValue()); continue; }
             // Descriptors never declare the private members of other classes, so they pass through when no class moves (Phase 2BW).
-            if(special(entry.getKey()) && mapping.isEmpty()) { result.put(entry.getKey(),entry.getValue()); continue; }
-            if(special(entry.getKey())) throw new IllegalArgumentException("Descriptor classes require archive-aware renaming");
+            if(special(entry.getKey()) && mapping.isEmpty() && !names) { result.put(entry.getKey(),entry.getValue()); continue; }
+            if(special(entry.getKey()) && (portable==null || moves && !packageInfo(entry.getKey()))) throw new IllegalArgumentException("Descriptor classes require archive-aware renaming");
             var reader=new ClassReader(entry.getValue()); var node=new ClassNode(); reader.accept(node,0);
             if(IntegerConstantPass.hasOpaqueAttributes(node)) throw new IllegalArgumentException("Opaque attributes prevent safe metadata rewriting");
+            NestAccess.open(node,opened);
             if(rewriteReflectionStrings) reflectionRewrites+=rewriteReflectionStrings(node,mapping);
             if(inferLocals) LocalNames.rename(node,name->mapping.getOrDefault(name,name));
             var writer=new ClassWriter(reader,0); node.accept(new ClassRemapper(writer,remapper));
@@ -88,6 +98,7 @@ public final class ClassRenamer {
                 // Uninitialized(0)) comes out of the copy unreadable. Such a class never verified; it is written without
                 // frames (the decompilers do not need them) rather than failing the whole job.
                 var plain=new ClassNode(); new ClassReader(entry.getValue()).accept(plain,ClassReader.SKIP_FRAMES);
+                NestAccess.open(plain,opened);
                 if(rewriteReflectionStrings) rewriteReflectionStrings(plain,mapping);
                 if(inferLocals) LocalNames.rename(plain,name->mapping.getOrDefault(name,name));
                 var unframed=new ClassWriter(ClassWriter.COMPUTE_MAXS); plain.accept(new ClassRemapper(unframed,remapper));
@@ -182,13 +193,22 @@ public final class ClassRenamer {
     private static final class Renamer extends Remapper {
         private final Map<String,String> classes;
         private final Map<MemberKey,String> members;
-        Renamer(Map<String,String> classes,Map<MemberKey,String> members) { this.classes=classes; this.members=members; }
-        @Override public String map(String internalName) { return classes.getOrDefault(internalName,internalName); }
+        private final Set<String> own;
+        private final PortableNames.Plan portable;
+        Renamer(Map<String,String> classes,Map<MemberKey,String> members,Set<String> own,PortableNames.Plan portable) {
+            this.classes=classes; this.members=members; this.own=own; this.portable=portable;
+        }
+        @Override public String map(String internalName) {
+            String target=classes.get(internalName);
+            return target!=null?target:portable==null || own.contains(internalName)?internalName:portable.outside(internalName);
+        }
+        @Override public String mapInnerClassName(String name,String owner,String inner) { return PortableNames.innerName(this,name,owner,inner); }
+        @Override public String mapInvokeDynamicMethodName(String name,String descriptor) { return portable==null?name:portable.methods().getOrDefault(name,name); }
         @Override public String mapMethodName(String owner,String name,String descriptor) {
-            String target=members.get(new MemberKey(owner,name,descriptor,false)); return target==null?name:target;
+            String target=members.get(new MemberKey(owner,name,descriptor,false)); return target!=null?target:mapInvokeDynamicMethodName(name,descriptor);
         }
         @Override public String mapFieldName(String owner,String name,String descriptor) {
-            String target=members.get(new MemberKey(owner,name,descriptor,true)); return target==null?name:target;
+            String target=members.get(new MemberKey(owner,name,descriptor,true)); return target!=null?target:portable==null?name:portable.fields().getOrDefault(name,name);
         }
     }
     /** Rewrites only literal class names consumed directly by Class.forName(String) or ClassLoader.loadClass(String). */
@@ -242,24 +262,33 @@ public final class ClassRenamer {
      * Phase 2BV: the smallest coherent mapping that gives every class a name javac can write on any file system.
      * <ol>
      * <li>A package or class name segment that is no Java identifier (the JVM allows {@code anti-leak/Loader}) gets each
-     * offending character replaced by {@code _} and, when it starts with a digit, a leading {@code _}. A package moves as
+     * offending character replaced by {@code _} and, when it starts with a digit, a leading {@code _}; a reserved word
+     * ({@code p/if}, {@code p/A$do}) gets a trailing {@code _}. A package moves as
      * a whole; a package name already used gets the suffix {@code _crN}.</li>
      * <li>In each group of names equal ignoring letter case (after step 1), the first in {@link String} order keeps its
      * name (upper case sorts first, so {@code app/A} stays and {@code app/a} moves); every other one gets the stable
      * suffix {@code _cr2}, {@code _cr3}, ... (the first one free ignoring case).</li>
+     * <li>A class with the full name of a package of the program ({@code p/a} beside {@code p/a/b}), which javac refuses,
+     * gets such a suffix too.</li>
      * </ol>
      * Nested classes ({@code name$...}) always follow their outer class. Deterministic for a given class set; names that
      * are already portable and distinct ignoring case are never touched.
      */
-    public static Map<String,String> portableIdentities(Collection<String> names) {
+    public static Map<String,String> portableIdentities(Collection<String> names) { return portableIdentities(names,null,true); }
+    /**
+     * @param unnamedPackage where the classes of the unnamed package go (with its final slash, unused by {@code names}), or null to leave them
+     * @param words whether reserved words and classes named like a package are renamed too, or only what no file system can hold apart
+     */
+    public static Map<String,String> portableIdentities(Collection<String> names,String unnamedPackage,boolean words) {
         if(names.size()>20000) throw new IllegalArgumentException("Class count limit exceeded");
         var effective=new TreeMap<String,String>();
         for(String name:new TreeSet<>(names)) { if(!validOriginal(name)) throw new IllegalArgumentException("Invalid class identity"); effective.put(name,name); }
         var packages=new TreeSet<String>(); effective.keySet().forEach(name->packages.add(packageName(name)));
         var usedPackages=new HashSet<String>(); packages.forEach(name->usedPackages.add(caseKey(name)));
         var movedPackages=new HashMap<String,String>();
+        if(unnamedPackage!=null) { movedPackages.put("",unnamedPackage); usedPackages.add(caseKey(unnamedPackage)); }
         for(String source:packages) {
-            String target=portablePath(source);
+            String target=portablePath(source,words);
             if(target.equals(source)) continue;
             String base=target.substring(0,target.length()-1), candidate=target;
             for(int suffix=2;usedPackages.contains(caseKey(candidate));suffix++) candidate=base+"_cr"+suffix+"/";
@@ -267,10 +296,26 @@ public final class ClassRenamer {
         }
         for(var entry:effective.entrySet()) {
             String name=entry.getKey(), source=packageName(name), simple=name.substring(source.length());
-            entry.setValue(movedPackages.getOrDefault(source,source)+(special(name)?simple:portableSegment(simple)));
+            entry.setValue(movedPackages.getOrDefault(source,source)+(special(name)?simple:words?portableClassName(simple):portableSegment(simple)));
         }
         var taken=new HashMap<String,Integer>();
         effective.values().forEach(name->taken.merge(caseKey(name),1,Integer::sum));
+        var enclosing=new HashSet<String>();
+        for(String name:effective.values()) for(int slash=name.indexOf('/');slash>=0;slash=name.indexOf('/',slash+1)) enclosing.add(name.substring(0,slash));
+        for(String original:new TreeSet<>(effective.keySet())) {
+            String from=effective.get(original);
+            if(!words || !enclosing.contains(from) || special(from)) continue;
+            String to=null;
+            for(int suffix=2;to==null;suffix++) {
+                String candidate=from+"_cr"+suffix, key=caseKey(candidate);
+                if(!taken.containsKey(key) && !enclosing.contains(candidate) && taken.keySet().stream().noneMatch(other->other.startsWith(key+"$"))) to=candidate;
+            }
+            for(var entry:effective.entrySet()) if(entry.getKey().equals(original) || entry.getKey().startsWith(original+"$")) {
+                String current=entry.getValue(), moved=to+current.substring(from.length());
+                taken.computeIfPresent(caseKey(current),(key,count)->count==1?null:count-1);
+                taken.merge(caseKey(moved),1,Integer::sum); entry.setValue(moved);
+            }
+        }
         boolean changed=true;
         while(changed) {
             changed=false;
@@ -357,7 +402,7 @@ public final class ClassRenamer {
                 else if(serializationMember(name,key.descriptor(),key.field())) reason="serialization member";
                 else if(!mappingExpressible(name,key.field())) reason="name the mapping file cannot express";
                 if(reason!=null) { kept.put(key,reason); continue; }
-                String base=RESERVED.contains(name)?name+"_":portableSegment(name), target=base;
+                String base=portableMemberName(name), target=base;
                 var used=key.field()?usedFields:usedMethods;
                 for(int suffix=2;used.contains(target) || RESERVED.contains(target) || serializationMember(target,key.descriptor(),key.field());suffix++)
                     target=base+"_cr"+suffix;
@@ -368,17 +413,33 @@ public final class ClassRenamer {
     }
     /** Whether javac accepts the name as a field or method name as it is. */
     static boolean portableMember(String name) { return !name.isEmpty() && portableSegment(name).equals(name) && !RESERVED.contains(name); }
+    static String portableMemberName(String name) { return RESERVED.contains(name)?name+"_":portableSegment(name); }
+    static boolean mappingExpressible(String name) { return mappingExpressible(name,true) && mappingExpressible(name,false); }
     /** {@link MappingFile} splits on whitespace, {@code =}, {@code #} and the descriptor delimiter. */
     private static boolean mappingExpressible(String name,boolean field) {
         return name.length()<=1024 && name.chars().noneMatch(c->c<=' ' || Character.isWhitespace(c) || Character.isISOControl(c)
             || Character.isSurrogate((char)c) || c=='=' || c=='#' || c==(field?':':'('));
     }
     /** A package path ({@code a/b/}, or empty) with every segment made a Java identifier. */
-    private static String portablePath(String path) {
+    private static String portablePath(String path,boolean words) {
         if(path.isEmpty()) return path;
         var result=new StringBuilder();
-        for(String segment:path.substring(0,path.length()-1).split("/",-1)) result.append(portableSegment(segment)).append('/');
+        for(String segment:path.substring(0,path.length()-1).split("/",-1)) result.append(portableSegment(words && packageWord(segment)?segment+"_":segment)).append('/');
         return result.toString();
+    }
+    /** {@code yield} is reserved as a member and type name, not as a package name. */
+    private static boolean packageWord(String segment) { return RESERVED.contains(segment) && !segment.equals("yield"); }
+    /** Words that cannot name a type, on top of {@link #RESERVED}. */
+    private static final Set<String> TYPE_WORDS=Set.of("var","record","sealed","permits");
+    /** A simple class name with each part between {@code $} made a name Java accepts; an outer class's name stays the prefix of its nested ones. */
+    private static String portableClassName(String simple) {
+        var parts=portableSegment(simple).split("\\$",-1);
+        for(int i=0;i<parts.length;i++) if(RESERVED.contains(parts[i]) || TYPE_WORDS.contains(parts[i])) parts[i]+="_";
+        return String.join("$",parts);
+    }
+    /** An internal class name with its package path and class name made portable. */
+    static String portableName(String name) {
+        String owner=packageName(name); return portablePath(owner,true)+portableClassName(name.substring(owner.length()));
     }
     /** Character-wise, so {@code a-b$c} still starts with the image of {@code a-b} plus {@code $}. */
     private static String portableSegment(String segment) {
@@ -389,7 +450,8 @@ public final class ClassRenamer {
     }
     private static String caseKey(String name) { return java.text.Normalizer.normalize(name,java.text.Normalizer.Form.NFC).toLowerCase(Locale.ROOT); }
     private static String packageName(String name) { return name.substring(0,name.lastIndexOf('/')+1); }
-    private static boolean special(String name) { return name.equals("module-info") || name.endsWith("/package-info") || name.equals("package-info"); }
+    private static boolean packageInfo(String name) { return name.endsWith("/package-info"); }
+    static boolean special(String name) { return name.equals("module-info") || name.endsWith("/package-info") || name.equals("package-info"); }
     private static boolean validOriginal(String name) { return name!=null && name.length()<=4096 && name.matches("[\\p{L}\\p{N}_$-]+(/[\\p{L}\\p{N}_$-]+)*"); }
     private static boolean validTarget(String name) { return name!=null && name.length()<=4096 && name.matches("[\\p{L}_$][\\p{L}\\p{N}_$]*(/[\\p{L}_$][\\p{L}\\p{N}_$]*)*"); }
 }
