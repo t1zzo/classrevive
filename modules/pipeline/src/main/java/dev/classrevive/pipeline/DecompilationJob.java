@@ -598,7 +598,7 @@ public final class DecompilationJob {
     private AutoDeobfuscation.Outcome reverse(Path output, Path snapshot, List<Inventory.Entry> classes, boolean jar, List<Path> dependencies,
                                               Duration timeout) throws IOException, InterruptedException {
         var hypothesis = obfuscation == null ? Optional.<dev.classrevive.bytecode.ObfuscatorClassifier.Hypothesis>empty()
-            : AutoDeobfuscation.candidate(obfuscation.result());
+            : AutoDeobfuscation.candidate(obfuscation.result(), obfuscation.profile());
         if (hypothesis.isEmpty()) return null;
         if (!deobfuscate) return AutoDeobfuscation.off(hypothesis.get());
         writeClasses(snapshot, output.resolve(AutoDeobfuscation.INPUT), classes, jar);

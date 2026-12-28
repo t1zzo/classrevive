@@ -49,7 +49,8 @@ public final class IntegerConstantPass implements BytecodePass {
         if (type.methods.stream().anyMatch(method -> method.attrs != null && !method.attrs.isEmpty())) return true;
         return type.recordComponents != null && type.recordComponents.stream().anyMatch(part -> part.attrs != null && !part.attrs.isEmpty());
     }
-    static boolean hasInstructionAnnotations(AbstractInsnNode node) {
+    /** Public for the whole-jar {@code generic} pass. */
+    public static boolean hasInstructionAnnotations(AbstractInsnNode node) {
         return node != null && ((node.visibleTypeAnnotations != null && !node.visibleTypeAnnotations.isEmpty()) ||
             (node.invisibleTypeAnnotations != null && !node.invisibleTypeAnnotations.isEmpty()));
     }
