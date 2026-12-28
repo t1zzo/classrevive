@@ -462,9 +462,9 @@ public final class DecompilationJob {
             report.append("Input classes: ").append(inputClasses).append('\n');
             report.append("Original retained as input.jar or input.class; resources are exported to project/src/main/resources.\n");
             if (!caseRenames.isEmpty()) report.append(caseRenameSummary(caseRenames));
-            if (!members.renamed().isEmpty() || !members.kept().isEmpty()) {
+            var keptMembers = keptMembers(output);
+            if (!members.renamed().isEmpty() || !keptMembers.isEmpty()) {
                 var renamedMembers = new TreeMap<String,String>(); members.renamed().forEach((key, to) -> renamedMembers.put(memberKey(key), to));
-                var keptMembers = new TreeMap<String,String>(); members.kept().forEach((key, reason) -> keptMembers.put(memberKey(key), reason));
                 report.append(memberRenameSummary(renamedMembers, keptMembers));
             }
             long collided = inventory.notices().stream().filter(n -> n.code() == Diagnostic.Code.CASE_COLLISION_SKIPPED).count();
