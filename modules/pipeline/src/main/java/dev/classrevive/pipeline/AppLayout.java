@@ -76,15 +76,33 @@ final class AppLayout {
             }
         }
         own.addAll(given);
+        var libraries = libraries(b, archive, entries, own, false);
+        return new Contents(root, out.toByteArray(), classes, resources, outside, libraries.jars, List.copyOf(libraries.merged),
+            List.copyOf(libraries.leftOff), libraries.classes, libraries.repeated);
+    }
+
+    /**
+     * A jar with the program's classes at its root and its libraries as jars inside (Eclipse's "jar in jar", a mod loader's
+     * {@code META-INF/jars}, an unpacked .ear): the jar as it is, and those libraries merged as above.
+     */
+    static Contents carried(byte[] b, InputIdentifier.Archive archive, Set<String> given) throws IOException {
+        var entries = JavaBundle.entries(b, archive);
+        var own = new HashSet<>(given); int classes = 0, resources = 0;
+        for (var entry : entries) if (entry.name().endsWith(".class")) { own.add(entry.name()); classes++; } else if (!entry.name().endsWith("/")) resources++;
+        var libraries = libraries(b, archive, entries, own, true);
+        return new Contents("its root", Arrays.copyOfRange(b, (int) archive.offset(), (int) (archive.offset() + archive.length())), classes, resources, 0,
+            libraries.jars, List.copyOf(libraries.merged), List.copyOf(libraries.leftOff), libraries.classes, libraries.repeated);
+    }
+
+    private static Libraries libraries(byte[] b, InputIdentifier.Archive archive, List<JavaBundle.Entry> entries, Set<String> own, boolean anywhere) throws IOException {
         var libraries = new Libraries(own);
         for (var entry : entries) {
-            if (!library(entry.name())) continue;
-            byte[] jar = entry.size() > limits.maxInputBytes() ? null : bytes(b, archive, entry);
+            if (!(anywhere ? entry.name().toLowerCase(Locale.ROOT).endsWith(".jar") : library(entry.name()))) continue;
+            byte[] jar = entry.size() > Limits.defaults().maxInputBytes() ? null : bytes(b, archive, entry);
             libraries.add(entry.name(), jar);
         }
         libraries.close();
-        return new Contents(root, out.toByteArray(), classes, resources, outside, libraries.jars, List.copyOf(libraries.merged),
-            List.copyOf(libraries.leftOff), libraries.classes, libraries.repeated);
+        return libraries;
     }
 
     private static byte[] bytes(byte[] b, InputIdentifier.Archive archive, JavaBundle.Entry entry) {

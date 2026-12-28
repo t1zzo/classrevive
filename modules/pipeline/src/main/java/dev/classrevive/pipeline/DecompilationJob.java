@@ -330,7 +330,8 @@ public final class DecompilationJob {
         output = SafePaths.resolveParents(output); // Phase 2DI: parent links are followed once; the folder itself is never a link.
         String filename = input.getFileName() == null ? "" : input.getFileName().toString().toLowerCase(Locale.ROOT);
         boolean jar = filename.endsWith(".jar");
-        if (!Files.isRegularFile(input, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Expected an existing regular .class or .jar input");
+        if (!Files.isRegularFile(input, LinkOption.NOFOLLOW_LINKS) && !InputIdentifier.classFolder(input))
+            throw new IOException("Expected an existing regular .class or .jar input");
         // Phase 2CE: any other input is identified from its bytes; a class file or a jar found in it (an executable's overlay,
         // a renamed zip) is taken as data, and anything else fails with what the input is (InputIdentifier.NoJavaException).
         InputIdentifier.Resolved resolved = null;

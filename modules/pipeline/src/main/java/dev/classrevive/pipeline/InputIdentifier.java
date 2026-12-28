@@ -88,6 +88,10 @@ public final class InputIdentifier {
             return verdict == Verdict.JAVA_CLASS || verdict == Verdict.JAVA_ARCHIVE || verdict == Verdict.EMBEDDED_JAR
                 || verdict == Verdict.JAVA_BUNDLE || verdict == Verdict.JAVA_ARCHIVE_OTHER_LAYOUT || dalvik();
         }
+        /** A jar whose own classes are at its root and that carries other jars: its libraries, for the verifier's class path. */
+        public boolean carriesLibraries() {
+            return (verdict == Verdict.JAVA_ARCHIVE || verdict == Verdict.EMBEDDED_JAR) && selected != null && selected.nestedJars() > 0;
+        }
         /** Phase 2CW: an APK or a dex file, or (Phase 2DZ) a bundle or set of them, whose classes come from a dex2jar conversion. */
         public boolean dalvik() {
             return verdict == Verdict.ANDROID_PACKAGE || verdict == Verdict.DEX_FILE || verdict == Verdict.ANDROID_BUNDLE;
@@ -165,6 +169,10 @@ public final class InputIdentifier {
     /** Sections at or above this entropy (bits per byte times 1000) and size look compressed or encrypted. */
     static final int HIGH_ENTROPY = 7200;
     static final int HIGH_ENTROPY_BYTES = 64 * 1024;
+    /** Files that hold a program by their name; a folder with one of them at its top is a folder of inputs, not of classes. */
+    public static final String ARCHIVE_NAMES = ".*\\.(jar|war|ear|aar|jmod|apk|dex|aab|apks|xapk|apkm)";
+    /** What a file or folder really held, when it was read through {@link Containers}: written to the evidence as {@code container}. */
+    static final String CONTAINER = "container";
     static final int MAX_ARCHIVES = 16, MAX_CLASS_SIGNATURES = 100_000;
     /** Phase 2CW: the dex2jar run of {@link #resolve(Path)} when the caller gives no time limit. */
     static final Duration CONVERSION_TIMEOUT = Duration.ofMinutes(10);
@@ -173,7 +181,8 @@ public final class InputIdentifier {
      * Phase 2DY: whether a job takes the file as it is: a {@code .class}, or a {@code .jar} whose classes are at its root. Any
      * other file is identified from its bytes, and so is a {@code .jar} that keeps its classes in {@code BOOT-INF/classes} (Spring
      * Boot) or {@code WEB-INF/classes}: engines and javac need them at the root. A jar that cannot be opened is taken as it is, so
-     * the job reports what is wrong with it.
+     * the job reports what is wrong with it. A {@code .jar} that carries library jars is identified too, so that they reach the
+     * verifier's class path.
      */
     public static boolean direct(Path input) {
         String name = input.getFileName() == null ? "" : input.getFileName().toString().toLowerCase(Locale.ROOT);
@@ -181,8 +190,10 @@ public final class InputIdentifier {
         if (!name.endsWith(".jar")) return false;
         if (!Files.isRegularFile(input, LinkOption.NOFOLLOW_LINKS)) return true;
         try (var zip = new java.util.zip.ZipFile(input.toFile())) {
-            return zip.stream().noneMatch(entry -> entry.getName().endsWith(".class")
-                && (entry.getName().startsWith("BOOT-INF/classes/") || entry.getName().startsWith("WEB-INF/classes/")));
+            if (zip.stream().anyMatch(entry -> entry.getName().endsWith(".class")
+                && (entry.getName().startsWith("BOOT-INF/classes/") || entry.getName().startsWith("WEB-INF/classes/")))) return false;
+            // Only a jar this class can read itself: one the JDK opens and the stricter check here refuses is taken as it is.
+            return zip.stream().noneMatch(entry -> entry.getName().toLowerCase(Locale.ROOT).endsWith(".jar")) || !identify(input).carriesLibraries();
         } catch (IOException | RuntimeException unreadable) {
             return true;
         }
@@ -190,8 +201,44 @@ public final class InputIdentifier {
 
     /** Reads the file (bounded by the intake byte limit) and identifies it. */
     public static Identification identify(Path path) throws IOException {
-        Path name = path.getFileName();
-        return identify(read(path), name == null ? "" : name.toString(), path.toAbsolutePath().normalize().getParent());
+        return load(path).identification();
+    }
+
+    /**
+     * Whether a folder is taken as one program: it has class files in folders below it, and no jar or other archive at its top.
+     * Class files only at the top are taken one by one, like a folder of jars.
+     */
+    public static boolean classFolder(Path folder) throws IOException {
+        return Files.isDirectory(folder, LinkOption.NOFOLLOW_LINKS) && Containers.classFolder(folder);
+    }
+
+    /** An input's bytes, as a plain zip when it was a {@link Containers container}, and what they are. */
+    private record Loaded(byte[] bytes, boolean container, Identification identification) {}
+
+    private static Loaded load(Path path) throws IOException {
+        String name = path.getFileName() == null ? "" : path.getFileName().toString();
+        Path parent = path.toAbsolutePath().normalize().getParent();
+        boolean folder = Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS);
+        if (folder && !Containers.classFolder(path)) throw new IOException("The folder is not one program: it has no class files in folders below it, or it holds jars or other inputs to take one by one");
+        byte[] original = folder ? null : read(path);
+        var unpacked = folder ? Containers.folder(path) : Containers.open(original, name);
+        if (unpacked == null) return new Loaded(original, false, identify(original, name, parent));
+        if (original == null) original = unpacked.zip();
+        var inner = identify(unpacked.zip(), name, parent);
+        String format = unpacked.format() == null ? "gzip-compressed file: " + inner.format() : unpacked.format();
+        var facts = new ArrayList<>(unpacked.facts());
+        if (folder) facts.add("a folder has no hash of its own: the SHA-256 is that of its files as a zip");
+        facts.addAll(inner.facts());
+        var details = new TreeMap<>(inner.details());
+        details.put(CONTAINER, format);
+        String explanation = switch (inner.verdict()) {
+            case JAVA_ARCHIVE -> "Its " + inner.selected().classEntries() + " classes are decompiled together, as one jar"
+                + (inner.selected().nestedJars() > 0 ? ", with the jars it carries on the verifier's class path" : "") + ". Everything is read as data; nothing is run.";
+            case ARCHIVE_WITHOUT_CLASSES -> "It holds no class of a program.";
+            default -> inner.explanation();
+        };
+        return new Loaded(unpacked.zip(), true, new Identification(name, original.length, sha256(original), format, inner.verdict(), explanation,
+            facts, inner.signals(), inner.archives(), inner.selected(), inner.wrapper(), details));
     }
 
     /** {@code directory}: the folder holding the input, for launchers whose jar sits next to them (names are listed, never run). */
@@ -395,17 +442,25 @@ public final class InputIdentifier {
 
     /** As above; {@code given}: the caller's own class path JARs, whose classes a bundled library must not define again (Phase 2DY). */
     public static Resolved resolve(Path input, Duration timeout, String entry, List<Path> given) throws IOException {
-        byte[] bytes = read(input);
-        Path name = input.getFileName();
-        var identification = identify(bytes, name == null ? "" : name.toString(), input.toAbsolutePath().normalize().getParent());
+        var loaded = load(input);
+        byte[] bytes = loaded.bytes();
+        var identification = loaded.identification();
         if (!identification.javaAvailable()) throw new NoJavaException(identification);
         if (entry != null && identification.verdict() != Verdict.JAVA_BUNDLE)
             throw new IllegalArgumentException("--entry applies only to a bundle of jars (JAVA_BUNDLE); this input is " + identification.verdict());
         if (identification.verdict() == Verdict.JAVA_BUNDLE) return bundle(bytes, identification, entry);
         if (identification.verdict() == Verdict.JAVA_CLASS) return new Resolved(identification, bytes, false);
         if (identification.verdict() == Verdict.ANDROID_BUNDLE) return convertBundle(bytes, identification, timeout);
-        if (identification.dalvik()) return convert(input, identification, timeout);
+        if (identification.dalvik()) {
+            if (!loaded.container()) return convert(input, identification, timeout);
+            Path unpacked = Files.createTempFile("classrevive-dalvik", identification.verdict() == Verdict.DEX_FILE ? ".dex" : ".apk");
+            try { return convert(Files.write(unpacked, bytes), identification, timeout); } finally { Files.deleteIfExists(unpacked); }
+        }
         Archive archive = identification.selected();
+        if (identification.carriesLibraries()) {
+            var layout = AppLayout.carried(bytes, archive, classNames(given));
+            return new Resolved(identification, layout.jar(), true, null, null, null, layout.libraries(), layout.leftOff(), layout, null);
+        }
         if (identification.verdict() == Verdict.JAVA_ARCHIVE_OTHER_LAYOUT) {
             var layout = AppLayout.read(bytes, archive, classNames(given));
             return new Resolved(identification, layout.jar(), true, null, null, null, layout.libraries(), layout.leftOff(), layout, null);
@@ -545,7 +600,7 @@ public final class InputIdentifier {
      */
     public static List<String> extractBundle(Path input, Identification identification, Path directory) throws IOException {
         if (identification.verdict() != Verdict.JAVA_BUNDLE) return List.of();
-        var contents = JavaBundle.read(read(input), identification.selected());
+        var contents = JavaBundle.read(load(input).bytes(), identification.selected());
         Path folder = Files.createDirectory(directory.resolve("bundle"));
         var written = new ArrayList<String>();
         for (var jar : contents.jars()) {
@@ -575,6 +630,7 @@ public final class InputIdentifier {
                 ? "; " + application.get("classes") + " application classes taken from " + application.get("class_folder") + ", "
                     + ((List<?>) application.get("libraries_merged")).size() + " bundled librar"
                     + (((List<?>) application.get("libraries_merged")).size() == 1 ? "y" : "ies") + " on the classpath"
+                : origin.get(CONTAINER) != null ? "; its classes taken together as one jar"
                 : selected instanceof Map<?,?> archive ? "; jar extracted from offset " + archive.get("offset") + ", " + archive.get("length")
                 + " bytes, " + archive.get("location") : "")
             + (origin.get("wrapper") == null ? "" : "; wrapper: " + origin.get("wrapper"))
