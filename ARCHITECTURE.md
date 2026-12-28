@@ -56,6 +56,7 @@ dex2jar runs with its own class path (`lib/dex2jar`), apart from the application
 
 Selection is a bounded, deterministic search, not an exhaustive optimum.
 
+- **Known gaps.** Before anything is compiled, a few known gaps in engine output are closed in a copy of the engine's tree, only where the class file proves what is missing (`EngineFixes`): the entry list of a Kotlin enum, and a JADX lambda that lost the name of the `this` it captures.
 - **Ranking.** Candidates are ordered by complete compilation and signature coverage, compilation status, fully covered classes, average per-class coverage (each class weighs the same), matched signatures, whether javac got past parsing, error count, then the per-method round trip, then placeholder signals. Ties keep the first engine in lexical order.
 - **Hybrids.** When no engine tree passes, up to eight hybrids replace failing files with another engine's version of the same file, guided by javac's per-file errors. Files holding a nested-class family move together, and a family is never mixed between nested and top-level forms.
 - **Fill.** Classes an engine left empty or missing are filled in from the engine whose version of that file has the fewest errors.
