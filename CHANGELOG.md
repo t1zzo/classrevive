@@ -4,6 +4,10 @@ All notable changes to ClassRevive are listed here. The format follows [Keep a C
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-29
+
+The desktop application, redone where it was slow or crowded. How programs are decompiled does not change, apart from the fix at the end of this list.
+
 ### Desktop application
 
 - **Find anything** (Ctrl+K, or the box in the toolbar): classes, every command and recent files in one list. `>` shows only commands and `@` the fields and methods of the open class (also Ctrl+F12).
