@@ -87,6 +87,22 @@ class ProcessRunnerTest {
         assertEquals(1, result.sourceFiles());
         assertFalse(Files.exists(directory.resolve("out/sources/.state")));
     }
+    @Test void anEntryBeingDeletedIsSkippedOnlyWhileTheWorkerRuns() throws Exception {
+        // Windows can answer "access denied" instead of "no such file" for a folder that is being deleted. The moment is
+        // too short to hit on purpose, so the walk is given both answers directly.
+        Path gone = directory.resolve("gone");
+        for (var error : List.of(new NoSuchFileException(gone.toString()), new AccessDeniedException(gone.toString()))) {
+            var running = new ProcessRunner.OutputMeter(directory, Long.MAX_VALUE, ".java", true);
+            assertEquals(FileVisitResult.CONTINUE, running.visitFileFailed(gone, error));
+            assertEquals(FileVisitResult.CONTINUE, running.postVisitDirectory(gone, error));
+            var finished = new ProcessRunner.OutputMeter(directory, Long.MAX_VALUE, ".java", false);
+            assertSame(error, assertThrows(java.io.IOException.class, () -> finished.visitFileFailed(gone, error)));
+            assertSame(error, assertThrows(java.io.IOException.class, () -> finished.postVisitDirectory(gone, error)));
+        }
+        var other = new FileSystemException(gone.toString());
+        var running = new ProcessRunner.OutputMeter(directory, Long.MAX_VALUE, ".java", true);
+        assertSame(other, assertThrows(java.io.IOException.class, () -> running.visitFileFailed(gone, other)));
+    }
     @Test void cancellationWaitsForWorkerTermination() throws Exception {
         var result = new java.util.concurrent.atomic.AtomicReference<EngineResult>();
         Path out = directory.resolve("out");

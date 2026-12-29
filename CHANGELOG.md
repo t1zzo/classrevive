@@ -4,6 +4,10 @@ All notable changes to ClassRevive are listed here. The format follows [Keep a C
 
 ## [Unreleased]
 
+### Fixed
+
+- On Windows, an engine that deletes its own temporary folders while it runs, as JADX does, could occasionally be stopped and reported as failed (`WORKER_RUNTIME_FAILURE`, `AccessDeniedException`). A folder caught in the middle of being deleted is now skipped.
+
 ## [1.0.0] - 2026-12-28
 
 The first stable release.

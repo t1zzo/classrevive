@@ -175,7 +175,7 @@ public final class ProcessRunner {
         if (meter.stop instanceof TimeoutException error) throw error;
         return new long[] {meter.bytes, meter.files, meter.sources};
     }
-    private static final class OutputMeter extends SimpleFileVisitor<Path> {
+    static final class OutputMeter extends SimpleFileVisitor<Path> {
         private final Path output; private final long deadline; private final String suffix; private final boolean workerRunning;
         long bytes, files, sources; Exception stop;
         OutputMeter(Path output, long deadline, String suffix, boolean workerRunning) {
@@ -204,9 +204,14 @@ public final class ProcessRunner {
             }
             return bytes > 128L * 1024 * 1024 || files > 20_000 ? FileVisitResult.TERMINATE : FileVisitResult.CONTINUE;
         }
-        /** An entry deleted between listing and visiting holds no budget; any other I/O error still fails the run. */
+        /**
+         * An entry deleted between listing and visiting holds no budget; any other I/O error still fails the run. Windows
+         * can answer "access denied" for a folder that is being deleted. An entry that is really unreadable still fails
+         * the run: the walk after the worker exits skips nothing.
+         */
         private FileVisitResult vanished(IOException error) throws IOException {
-            if (workerRunning && error instanceof NoSuchFileException) return FileVisitResult.CONTINUE;
+            if (workerRunning && (error instanceof NoSuchFileException || error instanceof AccessDeniedException))
+                return FileVisitResult.CONTINUE;
             throw error;
         }
     }
