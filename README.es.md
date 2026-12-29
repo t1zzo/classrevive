@@ -92,7 +92,7 @@ El verificador de la JVM comprueba cada clase reescrita sin inicializarla. Las c
 
 | Área | Qué obtienes |
 |---|---|
-| Aplicación de escritorio | Explorador de clases con filtro de confianza, progreso en vivo, marcas por método, comparación lado a lado entre motores, usos, jerarquía de llamadas, búsqueda, temas claro y oscuro, inglés y portugués ([guía](docs/getting-started.md#4-the-desktop-application)) |
+| Aplicación de escritorio | Un solo cuadro que encuentra clases, comandos y miembros, explorador de clases con filtro de confianza, progreso en vivo, marcas por método, comparación lado a lado entre motores, usos, jerarquía de llamadas, búsqueda mientras escribes, cuatro temas, inglés y portugués ([guía](docs/getting-started.md#4-the-desktop-application)) |
 | Mejor que un solo motor | Archivos y métodos de distintos motores combinados, errores de compilación reparados dentro de los métodos, cada cambio conservado solo si las pruebas mejoran ([cómo](ARCHITECTURE.md#selection-and-composition)) |
 | Bibliotecas que faltan | Pasa las tuyas con `--classpath`; si no, se deducen sustitutas y el resultado lo indica ([límites](docs/cli-reference.md#selection-evidence-and-limits)) |
 | Diagnóstico | Pistas de reflexión, carga de clases y criptografía, huella del compilador, bibliotecas conocidas, análisis opcional de código nativo con Ghidra ([diagnose](docs/cli-reference.md#diagnose)) |

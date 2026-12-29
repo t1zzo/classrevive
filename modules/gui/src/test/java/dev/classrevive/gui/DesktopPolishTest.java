@@ -37,22 +37,17 @@ class DesktopPolishTest {
         assertEquals("F5", Ui.platform("F5", true));
     }
 
-    @Test void searchHitsHighlightEveryMatchAndEscapeTheRest() {
-        String html = SearchPanel.highlight("if (a < b) return a + A;", "a", false, "#FF8A1F");
-        assertTrue(html.contains("&lt;"), "markup in the source is escaped");
-        assertEquals(3, html.split("<b>", -1).length - 1, "three matches without case: a, a, A");
-        assertEquals(2, SearchPanel.highlight("a A a", "A", true, "#000000").split("<b>", -1).length, "one match with case");
-        String longLine = "x".repeat(300) + "needle" + "y".repeat(300);
-        String cut = SearchPanel.highlight(longLine, "needle", true, "#000000");
-        assertTrue(cut.startsWith("…") && cut.contains("needle"), "a long line is cut around its first match");
-        assertTrue(cut.length() < 260);
-        assertDoesNotThrow(() -> SearchPanel.highlight("\u0130stanbul", "i", false, "#000000"), "lower-casing that changes the length");
-    }
-
-    @Test void goToClassBoldsTheTypedPart() {
-        assertEquals("<b>Json<font color='#C00'>Read</font>er</b>", GoToClassDialog.match("JsonReader", "read", "#C00"));
-        assertEquals("<b>JsonReader</b>", GoToClassDialog.match("JsonReader", "", "#C00"));
-        assertEquals("<b>A&lt;B</b>", GoToClassDialog.match("A<B", "z", "#C00"));
+    /** Rows are painted as pieces of text: what they say, in order, and hidden characters of the input made visible. */
+    @Test void paintedRowsKeepTheirTextAndShowHiddenCharacters() {
+        var list = new javax.swing.JList<String>();
+        var row = new Cell(true).row(list, false, null).marked("JsonReader", "read", null).quiet("com.example").right("Ctrl+N");
+        assertEquals("JsonReader  com.example  Ctrl+N", row.plainText());
+        assertEquals(row.plainText(), row.getAccessibleContext().getAccessibleName());
+        assertEquals("a < b", new Cell(true).row(list, false, null).marked("a < b", 2, 3, null, null).plainText(), "text, never markup");
+        assertEquals("x\\u202ey", new Cell(true).row(list, false, null).marked("x\u202ey", 0, 1, null, null).plainText(), "a direction override is shown, not obeyed");
+        var metrics = list.getFontMetrics(new java.awt.Font(java.awt.Font.DIALOG, java.awt.Font.PLAIN, 12));
+        String cut = Cell.fit("a rather long class name", metrics, metrics.stringWidth("a rather"));
+        assertTrue(cut.endsWith("…") && metrics.stringWidth(cut) <= metrics.stringWidth("a rather"), cut);
     }
 
     @Test void largeTextsAreCountedOnlyAsFarAsNeeded() {

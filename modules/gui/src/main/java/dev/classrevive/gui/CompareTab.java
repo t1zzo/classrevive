@@ -149,15 +149,7 @@ final class CompareTab extends JPanel {
     private static Color tint(Color color) { return new Color(color.getRed(), color.getGreen(), color.getBlue(), Theme.dark() ? 46 : 52); }
 
     void applyLook() {
-        for (var area : List.of(leftArea, rightArea)) {
-            String file = Theme.dark() ? "dark.xml" : "idea.xml";
-            try (var in = RSyntaxTextArea.class.getResourceAsStream("/org/fife/ui/rsyntaxtextarea/themes/" + file)) {
-                org.fife.ui.rsyntaxtextarea.Theme.load(in).apply(area);
-            } catch (java.io.IOException | RuntimeException ignored) { }
-            area.setFont(Theme.codeFont(settings.fontSize()));
-            if (Theme.dark()) CodeTab.darkScheme(area); else CodeTab.lightScheme(area);
-            CodeTab.editorColors(area);
-        }
+        for (var area : List.of(leftArea, rightArea)) CodeTab.look(area, settings);
         for (var scroll : List.of(leftScroll, rightScroll)) {
             scroll.getGutter().setLineNumberFont(Theme.codeFont(Math.max(GuiSettings.MIN_FONT, settings.fontSize() - 1)));
             scroll.getGutter().setBackground(Theme.editor());

@@ -36,21 +36,15 @@ final class MemberChooser {
             if (!model.isEmpty()) list.setSelectedIndex(0);
             count.setText(Text.t("usages.choose.count", model.size(), options.size()));
         };
-        list.setCellRenderer(new DefaultListCellRenderer() {
-            @Override public Component getListCellRendererComponent(JList<?> view, Object value, int index, boolean selected, boolean focus) {
-                super.getListCellRendererComponent(view, value, index, selected, false);
-                if (value instanceof Ref ref) {
-                    String owner = Ui.visible(treeNames.apply(ref.owner()).replace('/', '.'));
-                    String muted = String.format("#%06X", (selected ? getForeground() : Theme.muted()).getRGB() & 0xFFFFFF);
-                    setText("<html><b>" + Ui.escape(UsagesPanel.member(ref, treeNames)) + "</b> &nbsp;<font color='" + muted + "'>" + Ui.escape(owner) + "</font></html>");
-                    setIcon(Icons.kind(ref.isClass() ? 'C' : ref.isMethod() ? 'm' : 'f', ref.isClass() ? ExplorerPanel.kindColor('C')
-                        : ref.isMethod() ? new Color(0xB07C3C) : new Color(0x3C8CA0), null));
-                    setIconTextGap(8);
-                }
-                return this;
+        list.setCellRenderer(new ListCellRenderer<>() {
+            private final Cell cell = new Cell(true);
+            @Override public Component getListCellRendererComponent(JList<? extends Ref> view, Ref ref, int index, boolean selected, boolean focus) {
+                var color = ref.isClass() ? ExplorerPanel.kindColor('C') : ref.isMethod() ? new Color(0xB07C3C) : new Color(0x3C8CA0);
+                return cell.row(view, selected, Icons.kind(ref.isClass() ? 'C' : ref.isMethod() ? 'm' : 'f', color, null))
+                    .strong(UsagesPanel.member(ref, treeNames)).quiet(Ui.visible(treeNames.apply(ref.owner()).replace('/', '.')));
             }
         });
-        list.setFixedCellHeight(28);
+        list.setFixedCellHeight(Theme.row(28));
         list.setVisibleRowCount(Math.min(12, Math.max(4, options.size())));
         Runnable accept = () -> { answer[0] = list.getSelectedValue(); if (answer[0] != null) dialog.dispose(); };
         list.addMouseListener(new MouseAdapter() {

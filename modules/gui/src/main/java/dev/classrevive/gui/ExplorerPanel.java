@@ -15,13 +15,17 @@ import javax.swing.tree.*;
 /**
  * Phase G3: the input as a tree (packages, classes with their nested classes, resources) with an instant filter. Phase G8:
  * a confidence filter (one level, or the classes that need attention), counts per package, resources shown by name with
- * their folder, and an empty state when nothing matches.
+ * their folder, and an empty state when nothing matches. Packages come as one flat list or as a tree of folders.
  */
 final class ExplorerPanel extends JPanel {
     /** What a tree node stands for. */
     sealed interface Node permits Group, Package, ClassNode, Resource {}
     record Group(String label, Icons.Glyph glyph, int count) implements Node {}
-    record Package(String name, int count) implements Node {}
+    /** {@code label} is what the row shows: the whole name in a flat list, the part under its parent in a tree. */
+    record Package(String name, String label, int count) implements Node {}
+
+    /** Opens what was clicked; {@code keep} false is a single click, which only previews. */
+    interface Open<T> { void open(T item, boolean keep); }
     record ClassNode(Workspace.ClassItem item) implements Node {}
     record Resource(Workspace.ResourceItem item) implements Node {}
 
@@ -31,7 +35,6 @@ final class ExplorerPanel extends JPanel {
     private final JTree tree = new JTree(new DefaultTreeModel(new DefaultMutableTreeNode()));
     private final JTextField filter = new JTextField();
     private final JLabel title = Ui.styled("", "semibold");
-    private final JLabel count = Ui.faint("");
     private final JButton levelButton = new JButton(Icons.of(Icons.Glyph.FILTER, 14));
     private final JPanel levelBar = new JPanel(new BorderLayout(6, 0));
     private final Ui.Chip levelChip = Ui.softChip("", Theme.ACCENT);
@@ -39,12 +42,16 @@ final class ExplorerPanel extends JPanel {
     private final JPanel bodyPanel = new JPanel(body);
     private final JLabel emptyText = Ui.muted("");
     private final javax.swing.Timer debounce;
+    private final GuiSettings settings;
     private Workspace workspace;
+    /** The tree's class nodes by class name, so showing the class of a tab does not walk the whole tree. */
+    private Map<String,DefaultMutableTreeNode> shown = Map.of();
     /** Null shows every class; otherwise only classes at these levels (Phase G8). */
     private Set<ResultIndex.Level> levels;
 
-    ExplorerPanel(Consumer<Workspace.ClassItem> open, Consumer<Workspace.ResourceItem> openResource, Consumer<Node> select) {
+    ExplorerPanel(GuiSettings settings, Open<Workspace.ClassItem> open, Open<Workspace.ResourceItem> openResource, Consumer<Node> select) {
         super(new BorderLayout());
+        this.settings = settings;
         setBorder(Ui.line(0, 0, 0, 1));
         var header = new JPanel(new BorderLayout(0, 8));
         header.setOpaque(false);
@@ -54,14 +61,13 @@ final class ExplorerPanel extends JPanel {
         title.setIcon(Icons.of(Icons.Glyph.PACKAGE, 15, Theme.ACCENT));
         title.setIconTextGap(8);
         titleRow.add(title, BorderLayout.CENTER);
-        titleRow.add(count, BorderLayout.EAST);
         header.add(titleRow, BorderLayout.NORTH);
         filter.putClientProperty(FlatClientProperties.PLACEHOLDER_TEXT, Text.t("explorer.filter"));
         filter.putClientProperty(FlatClientProperties.TEXT_FIELD_LEADING_ICON, Icons.of(Icons.Glyph.SEARCH, 14));
         filter.putClientProperty(FlatClientProperties.TEXT_FIELD_SHOW_CLEAR_BUTTON, true);
         levelButton.putClientProperty(FlatClientProperties.BUTTON_TYPE, FlatClientProperties.BUTTON_TYPE_TOOLBAR_BUTTON);
-        levelButton.setToolTipText(Text.t("explorer.levelFilter"));
-        levelButton.getAccessibleContext().setAccessibleName(Text.t("explorer.levelFilter"));
+        levelButton.setToolTipText(Text.t("explorer.options"));
+        levelButton.getAccessibleContext().setAccessibleName(Text.t("explorer.options"));
         filter.getAccessibleContext().setAccessibleName(Text.t("explorer.filter"));
         tree.getAccessibleContext().setAccessibleName(Text.t("explorer.classes"));
         levelButton.setFocusable(false);
@@ -88,19 +94,22 @@ final class ExplorerPanel extends JPanel {
         tree.addTreeSelectionListener(event -> { var node = selected(); if (node != null) select.accept(node); });
         tree.addMouseListener(new MouseAdapter() {
             @Override public void mouseClicked(MouseEvent event) {
-                if (event.getClickCount() != 2 || !SwingUtilities.isLeftMouseButton(event)) return;
+                if (!SwingUtilities.isLeftMouseButton(event)) return;
                 var path = tree.getPathForLocation(event.getX(), event.getY());
                 if (path == null) return;
-                if (node(path) instanceof ClassNode cls) open.accept(cls.item());
-                else if (node(path) instanceof Resource res) openResource.accept(res.item());
+                boolean keep = event.getClickCount() == 2;
+                if (!keep && (event.getClickCount() != 1 || !settings.previewTabs())) return;
+                if (node(path) instanceof ClassNode cls) open.open(cls.item(), keep);
+                else if (node(path) instanceof Resource res) openResource.open(res.item(), keep);
+                else if (!keep) return;
                 else if (tree.isExpanded(path)) tree.collapsePath(path); else tree.expandPath(path);
             }
         });
         tree.getInputMap().put(KeyStroke.getKeyStroke("ENTER"), "open");
         tree.getActionMap().put("open", new AbstractAction() {
             @Override public void actionPerformed(ActionEvent event) {
-                if (selected() instanceof ClassNode cls) open.accept(cls.item());
-                else if (selected() instanceof Resource res) openResource.accept(res.item());
+                if (selected() instanceof ClassNode cls) open.open(cls.item(), true);
+                else if (selected() instanceof Resource res) openResource.open(res.item(), true);
             }
         });
         // Long names are cut with their full text in the tooltip instead of a sideways scroll bar (Phase G8).
@@ -144,10 +153,8 @@ final class ExplorerPanel extends JPanel {
 
     @Override public void updateUI() { super.updateUI(); setBackground(Theme.panel()); }
 
-    /** Phase G6: a context menu with {@code actions} on class nodes; a right click selects the node first. */
+    /** A context menu with {@code actions} on class nodes (null is a separator); a right click selects the node first. */
     void popup(List<Action> actions) {
-        var menu = new JPopupMenu();
-        actions.forEach(menu::add);
         tree.addMouseListener(new MouseAdapter() {
             @Override public void mousePressed(MouseEvent event) { maybeShow(event); }
             @Override public void mouseReleased(MouseEvent event) { maybeShow(event); }
@@ -156,6 +163,9 @@ final class ExplorerPanel extends JPanel {
                 var path = tree.getPathForLocation(event.getX(), event.getY());
                 if (path == null || !(node(path) instanceof ClassNode)) return;
                 tree.setSelectionPath(path);
+                // Made for each click: a menu kept around would miss a theme change.
+                var menu = new JPopupMenu();
+                for (var action : actions) if (action == null) menu.addSeparator(); else menu.add(action);
                 menu.show(tree, event.getX(), event.getY());
             }
         });
@@ -165,7 +175,6 @@ final class ExplorerPanel extends JPanel {
         this.workspace = workspace;
         title.setText(Ui.visible(workspace.displayName()));
         title.setToolTipText(Ui.visible(workspace.input().toString()));
-        count.setText(Text.t("explorer.count", workspace.classes().size()));
         levels = null;
         levelBar.setVisible(false);
         filter.setText("");
@@ -174,7 +183,6 @@ final class ExplorerPanel extends JPanel {
 
     /** Repaints after the evidence changed (a decompile finished). */
     void refresh() {
-        levelButton.setEnabled(workspace != null && workspace.decompiled());
         if (levels != null) rebuild(); else tree.repaint();
     }
 
@@ -203,8 +211,24 @@ final class ExplorerPanel extends JPanel {
         rebuild();
     }
 
+    /** The settings changed: another package layout needs another tree. */
+    void applySettings() { if (packages != settings.packages()) rebuild(); }
+    private GuiSettings.Packages packages;
+
+    private void collapseAll() {
+        for (int row = tree.getRowCount() - 1; row >= 0; row--) if (node(tree.getPathForRow(row)) instanceof Package) tree.collapseRow(row);
+    }
+
     private JPopupMenu levelMenu() {
         var menu = new JPopupMenu();
+        var asTree = new JCheckBoxMenuItem(Text.t("explorer.packageTree"), settings.packages() == GuiSettings.Packages.TREE);
+        asTree.addActionListener(e -> { settings.packages(asTree.isSelected() ? GuiSettings.Packages.TREE : GuiSettings.Packages.FLAT); applySettings(); });
+        menu.add(asTree);
+        var collapse = new JMenuItem(Text.t("explorer.collapse"));
+        collapse.addActionListener(e -> collapseAll());
+        menu.add(collapse);
+        if (workspace == null || !workspace.decompiled()) return menu;
+        menu.addSeparator();
         var all = new JRadioButtonMenuItem(Text.t("explorer.allClasses"), levels == null);
         all.addActionListener(e -> showLevels(null));
         menu.add(all);
@@ -226,16 +250,11 @@ final class ExplorerPanel extends JPanel {
 
     /** Selects and reveals a class (used by "go to class" and search results). */
     void reveal(String className) {
-        var root = (DefaultMutableTreeNode) tree.getModel().getRoot();
-        for (var nodes = root.depthFirstEnumeration(); nodes.hasMoreElements(); ) {
-            var node = (DefaultMutableTreeNode) nodes.nextElement();
-            if (node.getUserObject() instanceof ClassNode cls && cls.item().name().equals(className)) {
-                var path = new TreePath(node.getPath());
-                tree.setSelectionPath(path);
-                tree.scrollPathToVisible(path);
-                return;
-            }
-        }
+        var node = shown.get(className);
+        if (node == null || selected() instanceof ClassNode current && current.item().name().equals(className)) return;
+        var path = new TreePath(node.getPath());
+        tree.setSelectionPath(path);
+        tree.scrollPathToVisible(path);
     }
 
     Node selected() {
@@ -249,7 +268,9 @@ final class ExplorerPanel extends JPanel {
 
     private void rebuild() {
         if (workspace == null) return;
-        var root = build(workspace, filter.getText().strip(), levels);
+        packages = settings.packages();
+        shown = new HashMap<>();
+        var root = build(workspace, filter.getText().strip(), levels, packages, shown);
         tree.setModel(new DefaultTreeModel(root));
         boolean filtering = !filter.getText().isBlank() || levels != null;
         // Expand the groups, and every package while filtering or when the input is small.
@@ -261,7 +282,6 @@ final class ExplorerPanel extends JPanel {
         boolean nothing = root.getChildCount() == 0 || (root.getChildCount() == 1 && ((DefaultMutableTreeNode) root.getChildAt(0)).getChildCount() == 0);
         emptyText.setText(levels != null && filter.getText().isBlank() ? Text.t("explorer.noLevel") : Text.t("explorer.noMatch", Ui.visible(filter.getText().strip())));
         body.show(bodyPanel, nothing && filtering ? "empty" : "tree");
-        levelButton.setEnabled(workspace.decompiled());
     }
 
     /** The tree for a workspace and a filter (case-insensitive, on simple or full class names and resource paths). */
@@ -269,34 +289,34 @@ final class ExplorerPanel extends JPanel {
 
     /** Phase G8: also keeps only classes at {@code levels} (null keeps all; resources are hidden while a level is chosen). */
     static DefaultMutableTreeNode build(Workspace workspace, String filter, Set<ResultIndex.Level> levels) {
+        return build(workspace, filter, levels, GuiSettings.Packages.FLAT, new HashMap<>());
+    }
+
+    /** The same with the packages laid out as {@code layout} says; {@code nodes} receives each class's node by name. */
+    static DefaultMutableTreeNode build(Workspace workspace, String filter, Set<ResultIndex.Level> levels, GuiSettings.Packages layout,
+                                        Map<String,DefaultMutableTreeNode> nodes) {
         String needle = filter.toLowerCase(Locale.ROOT);
         var names = workspace.classNames();
-        var matched = new LinkedHashSet<String>();
-        for (var item : workspace.classes()) {
-            if (levels != null && !levels.contains(workspace.evidence(item.name()).map(ResultIndex.ClassEntry::level).orElse(null))) continue;
-            if (needle.isEmpty() || item.simpleName().toLowerCase(Locale.ROOT).contains(needle) || item.name().replace('/', '.').toLowerCase(Locale.ROOT).contains(needle))
-                matched.add(item.name());
+        for (var key : workspace.keys()) {
+            if (levels != null && !levels.contains(workspace.evidence(key.item().name()).map(ResultIndex.ClassEntry::level).orElse(null))) continue;
+            if (needle.isEmpty() || key.full().contains(needle)) nodes.put(key.item().name(), new DefaultMutableTreeNode(new ClassNode(key.item())));
         }
-        var nodes = new HashMap<String,DefaultMutableTreeNode>();
-        var packages = new TreeMap<String,DefaultMutableTreeNode>();
-        for (var item : workspace.classes()) {
-            if (!matched.contains(item.name())) continue;
-            nodes.put(item.name(), new DefaultMutableTreeNode(new ClassNode(item)));
-        }
+        var packages = new TreeMap<String,List<DefaultMutableTreeNode>>();
+        var counts = new HashMap<String,Integer>();
         for (var item : workspace.classes()) {
             var node = nodes.get(item.name());
             if (node == null) continue;
+            counts.merge(item.packageName(), 1, Integer::sum);
             String outer = item.outer(names);
             if (outer != null && nodes.containsKey(outer)) nodes.get(outer).add(node);
-            else packages.computeIfAbsent(item.packageName(), k -> new DefaultMutableTreeNode()).add(node);
+            else packages.computeIfAbsent(item.packageName(), k -> new ArrayList<>()).add(node);
         }
         var root = new DefaultMutableTreeNode();
-        var classes = new DefaultMutableTreeNode(new Group(Text.t("explorer.classes"), Icons.Glyph.PACKAGE, matched.size()));
-        packages.forEach((name, node) -> {
-            // Every class of the package, nested ones included: the subtree without the package node itself.
-            int classesInPackage = 0;
-            for (var nodesIn = node.depthFirstEnumeration(); nodesIn.hasMoreElements(); nodesIn.nextElement()) classesInPackage++;
-            node.setUserObject(new Package(name, classesInPackage - 1));
+        var classes = new DefaultMutableTreeNode(new Group(Text.t("explorer.classes"), Icons.Glyph.PACKAGE, nodes.size()));
+        if (layout == GuiSettings.Packages.TREE) folders(classes, packages, counts);
+        else packages.forEach((name, members) -> {
+            var node = new DefaultMutableTreeNode(new Package(name, name, counts.get(name)));
+            members.forEach(node::add);
             classes.add(node);
         });
         root.add(classes);
@@ -309,6 +329,35 @@ final class ExplorerPanel extends JPanel {
         }
         return root;
     }
+
+    /** Packages inside packages; one that holds only another package shares its row ("com.google.gson"). */
+    private static void folders(DefaultMutableTreeNode top, SortedMap<String,List<DefaultMutableTreeNode>> packages, Map<String,Integer> counts) {
+        // A folder has a row of its own when it holds classes or splits into several packages.
+        var children = new TreeMap<String,TreeSet<String>>();
+        for (String name : packages.keySet())
+            for (String at = name; !at.isEmpty(); at = parent(at)) children.computeIfAbsent(parent(at), k -> new TreeSet<>()).add(at);
+        folders(top, "", "", packages, counts, children);
+    }
+
+    private static int folders(DefaultMutableTreeNode top, String name, String above, SortedMap<String,List<DefaultMutableTreeNode>> packages,
+                               Map<String,Integer> counts, Map<String,TreeSet<String>> children) {
+        var inside = children.getOrDefault(name, new TreeSet<>());
+        var members = packages.getOrDefault(name, List.of());
+        if (!name.isEmpty() && members.isEmpty() && inside.size() == 1) return folders(top, inside.first(), above, packages, counts, children);
+        var node = name.isEmpty() ? top : new DefaultMutableTreeNode();
+        int total = counts.getOrDefault(name, 0);
+        for (String child : inside) total += folders(node, child, name, packages, counts, children);
+        if (name.isEmpty()) {
+            if (members.isEmpty()) return total;
+            // Classes without a package keep their "(default package)" row.
+            node = new DefaultMutableTreeNode(new Package("", "", counts.get("")));
+        } else node.setUserObject(new Package(name, above.isEmpty() ? name : name.substring(above.length() + 1), total));
+        members.forEach(node::add);
+        top.add(node);
+        return total;
+    }
+
+    private static String parent(String name) { return name.contains(".") ? name.substring(0, name.lastIndexOf('.')) : ""; }
 
     /** The kind badge of a class: C, I (interface), E (enum), R (record) or @ (annotation). */
     static char kind(Workspace.ClassItem item) {
@@ -327,47 +376,34 @@ final class ExplorerPanel extends JPanel {
         };
     }
 
-    private final class Renderer extends DefaultTreeCellRenderer {
+    private final class Renderer implements TreeCellRenderer {
+        private final Cell cell = new Cell(false);
         @Override public Component getTreeCellRendererComponent(JTree tree, Object value, boolean selected, boolean expanded, boolean leaf, int row, boolean focus) {
-            super.getTreeCellRendererComponent(tree, value, selected, expanded, leaf, row, focus);
-            Object object = ((DefaultMutableTreeNode) value).getUserObject();
-            setToolTipText(null);
-            setFont(tree.getFont());
-            setIconTextGap(6);
-            String faint = hex(selected ? getForeground() : Theme.muted());
-            switch (object) {
-                case Group group -> {
-                    setText("<html><b>" + Ui.escape(group.label()) + "</b>&nbsp; <font color='" + faint + "'>" + group.count() + "</font></html>");
-                    setIcon(Icons.of(group.glyph(), 15));
-                }
+            cell.row(tree, selected, null);
+            switch (((DefaultMutableTreeNode) value).getUserObject()) {
+                case Group group -> cell.row(tree, selected, Icons.of(group.glyph(), 15)).strong(group.label()).quiet(String.valueOf(group.count()));
                 case Package pkg -> {
-                    String name = pkg.name().isEmpty() ? Text.t("explorer.defaultPackage") : Ui.visible(pkg.name());
-                    setText("<html>" + Ui.escape(name) + "&nbsp; <font color='" + faint + "'>" + pkg.count() + "</font></html>");
-                    setIcon(Icons.of(Icons.Glyph.PACKAGE, 14, selected ? null : Theme.secondary()));
-                    setToolTipText(name);
+                    cell.row(tree, selected, Icons.of(Icons.Glyph.PACKAGE, 14, selected ? null : Theme.secondary()))
+                        .text(pkg.name().isEmpty() ? Text.t("explorer.defaultPackage") : Ui.visible(pkg.label())).quiet(String.valueOf(pkg.count()));
+                    cell.setToolTipText(Ui.visible(pkg.name()));
                 }
                 case ClassNode cls -> {
-                    var evidence = workspace == null ? Optional.<ResultIndex.ClassEntry>empty() : workspace.evidence(cls.item().name());
                     char kind = kind(cls.item());
-                    var level = evidence.map(ResultIndex.ClassEntry::level).orElse(null);
-                    setIcon(Icons.kind(kind, kindColor(kind), level == null ? null : Theme.level(level)));
-                    setText(Ui.visible(cls.item().simpleName()));
+                    var level = workspace == null ? null : workspace.evidence(cls.item().name()).map(ResultIndex.ClassEntry::level).orElse(null);
+                    cell.row(tree, selected, Icons.kind(kind, kindColor(kind), level == null ? null : Theme.level(level))).text(Ui.visible(cls.item().simpleName()));
                     String tip = Ui.visible(cls.item().name().replace('/', '.'));
-                    setToolTipText(level == null ? tip : tip + "  ·  " + Text.t("level." + level.name()));
+                    cell.setToolTipText(level == null ? tip : tip + "  ·  " + Text.t("level." + level.name()));
                 }
                 case Resource res -> {
                     String entry = Ui.visible(res.item().entry());
                     int slash = entry.lastIndexOf('/');
-                    String folder = slash < 0 ? "" : entry.substring(0, slash);
-                    setText(folder.isEmpty() ? entry : "<html>" + Ui.escape(entry.substring(slash + 1)) + "&nbsp; <font color='" + faint + "'>" + Ui.escape(folder) + "</font></html>");
-                    setIcon(Icons.of(Icons.Glyph.RESOURCE, 14, selected ? null : Theme.secondary()));
-                    setToolTipText(entry + "  ·  " + InspectorPanel.bytes(res.item().size()));
+                    cell.row(tree, selected, Icons.of(Icons.Glyph.RESOURCE, 14, selected ? null : Theme.secondary())).text(entry.substring(slash + 1));
+                    if (slash > 0) cell.quiet(entry.substring(0, slash));
+                    cell.setToolTipText(entry + "  ·  " + InspectorPanel.bytes(res.item().size()));
                 }
-                default -> { }
+                case null, default -> { }
             }
-            return this;
+            return cell;
         }
-
-        private static String hex(Color color) { return String.format("#%06X", color.getRGB() & 0xFFFFFF); }
     }
 }

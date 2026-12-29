@@ -39,6 +39,7 @@ final class CodeTab extends JPanel {
     private final RTextScrollPane scroll = new RTextScrollPane(area, true);
     private final Ui.Segmented<View> views = new Ui.Segmented<>(view -> { if (!this.adjusting) load(view); });
     private final Ui.Chip level = Ui.softChip("", Color.GRAY);
+    private final ErrorStrip errors = new ErrorStrip(area);
     private final FindBar find = new FindBar(area);
     private final JPanel strip = new JPanel(new BorderLayout(10, 0));
     private final JLabel stripText = new JLabel();
@@ -51,6 +52,7 @@ final class CodeTab extends JPanel {
      */
     private boolean ready;
     private SwingWorker<Loaded,Void> loading;
+    private final javax.swing.Timer slow = new javax.swing.Timer(150, e -> loadingText());
     private int pendingLine = -1;
     private final EvidenceParser parser = new EvidenceParser();
     private Navigator navigator = name -> { };
@@ -77,13 +79,9 @@ final class CodeTab extends JPanel {
         super(new BorderLayout());
         this.key = key; this.workspace = workspace; this.item = item; this.resource = resource; this.settings = settings; this.status = status;
         area.setEditable(false);
-        area.setCodeFoldingEnabled(true);
-        area.setMarkOccurrences(true);
-        area.setHighlightCurrentLine(true);
         area.setAntiAliasingEnabled(true);
         area.setAnimateBracketMatching(false);
         scroll.setBorder(BorderFactory.createEmptyBorder());
-        scroll.setFoldIndicatorEnabled(true);
         // Phase G4: evidence icons per method, javac errors as underlines with an overview strip, Ctrl+click on class names.
         scroll.setIconRowHeaderEnabled(true);
         area.addParser(parser);
@@ -104,18 +102,16 @@ final class CodeTab extends JPanel {
             @Override public void updateUI() { super.updateUI(); setBackground(Theme.panel()); }
         };
         header.setBorder(BorderFactory.createCompoundBorder(Ui.bottomLine(), Ui.padding(5, 12, 5, 8)));
-        // An HTML label reports no maximum size: in the header's row it would stretch and be squeezed in height.
-        var name = new JLabel() {
-            @Override public Dimension getMaximumSize() { return getPreferredSize(); }
-            @Override public Dimension getMinimumSize() { return new Dimension(Math.min(40, getPreferredSize().width), getPreferredSize().height); }
-        };
+        // The class name first and its package after it: a narrow editor cuts the package, never the name.
+        var name = new JLabel();
+        var pkg = Ui.muted("");
+        pkg.setMinimumSize(new Dimension(0, 0));
         if (item != null) {
             char kind = ExplorerPanel.kind(item);
             name.setIcon(Icons.kind(kind, ExplorerPanel.kindColor(kind), null));
-            String pkg = item.packageName();
-            // Phase G9: the class name first and its package after it, so a narrow editor cuts the package, never the name.
-            name.setText("<html><b>" + Ui.escape(item.simpleName()) + "</b>" + (pkg.isEmpty() ? "" : "&nbsp; <span style='color:"
-                + hex(Theme.secondary()) + "'>" + Ui.escape(pkg) + "</span>") + "</html>");
+            name.setText(Ui.visible(item.simpleName()));
+            name.putClientProperty(FlatClientProperties.STYLE, "font: bold");
+            pkg.setText(Ui.visible(item.packageName()));
             name.setToolTipText(Ui.visible(item.name().replace('/', '.')));
         } else {
             name.setIcon(Icons.of(Icons.Glyph.RESOURCE, 14));
@@ -128,6 +124,8 @@ final class CodeTab extends JPanel {
         left.setOpaque(false);
         left.setBorder(Ui.padding(4, 0, 4, 0));
         left.add(name);
+        left.add(Box.createHorizontalStrut(Ui.GAP));
+        left.add(pkg);
         left.add(Box.createHorizontalStrut(Ui.GAP));
         left.add(level);
         left.add(Box.createHorizontalGlue());
@@ -154,7 +152,7 @@ final class CodeTab extends JPanel {
         add(top, BorderLayout.NORTH);
         var editor = new JPanel(new BorderLayout());
         editor.add(scroll, BorderLayout.CENTER);
-        editor.add(new ErrorStrip(area), BorderLayout.EAST);
+        editor.add(errors, BorderLayout.EAST);
         add(editor, BorderLayout.CENTER);
         add(find, BorderLayout.SOUTH);
 
@@ -163,6 +161,7 @@ final class CodeTab extends JPanel {
         bind("shift F3", "previous", () -> find.step(false));
         bind("ctrl G", "line", this::askLine);
         bind("ESCAPE", "closeFind", find::close);
+        slow.setRepeats(false);
         applyLook();
         refreshViews();
     }
@@ -178,6 +177,7 @@ final class CodeTab extends JPanel {
     void navigator(Navigator navigator) { this.navigator = navigator; }
     /** The caret offset, for the back/forward history. */
     int caret() { return area.getCaretPosition(); }
+    boolean ready() { return ready; }
     /** Puts the caret at {@code offset} once the content is there. */
     void caret(int offset) {
         pendingCaret = offset;
@@ -305,6 +305,20 @@ final class CodeTab extends JPanel {
         }
     }
 
+    /** Moves to where a field or method of this class ({@code key}: name and descriptor) is written, once the content is there. */
+    void goToMember(String member, String descriptor) {
+        reveal((view, text) -> {
+            if (BYTECODE.equals(view)) return UsageLocator.member(text, new dev.classrevive.bytecode.ReferenceIndex.Ref(item.name(), member, descriptor));
+            if (descriptor.startsWith("(")) {
+                var found = MethodLocator.locate(text, Map.of(item.name(), List.of(member + descriptor))).get(item.name());
+                return found == null ? -1 : found.getOrDefault(member + descriptor, -1);
+            }
+            // A field: the first line that declares the name (a type before it; "=", ";" or "," after it).
+            var field = Pattern.compile("(?m)^[ \\t]+(?!return\\b|throw\\b)[\\w.<>,?@\\[\\] ]+[ >\\]]" + Pattern.quote(member) + "\\s*[=;,]").matcher(text);
+            return field.find() ? (int) text.substring(0, field.start()).chars().filter(c -> c == '\n').count() + 1 : -1;
+        });
+    }
+
     /** Moves to a 1-based line once the content is there. */
     void goToLine(int line) {
         pendingLine = line;
@@ -319,8 +333,8 @@ final class CodeTab extends JPanel {
         if (view == null) return;
         if (loading != null) loading.cancel(true);
         ready = false;
-        area.setText(Text.t("code.loading"));
-        area.setSyntaxEditingStyle(SyntaxConstants.SYNTAX_STYLE_NONE);
+        // Most texts arrive within a few milliseconds: "Loading…" only shows when one takes longer, so tabs do not flicker.
+        slow.restart();
         var result = workspace.result();
         loading = new SwingWorker<>() {
             @Override protected Loaded doInBackground() throws Exception {
@@ -350,6 +364,7 @@ final class CodeTab extends JPanel {
             @Override protected void done() {
                 // A newer load may have started after this one finished but before its result arrived: only the latest applies.
                 if (isCancelled() || loading != this) return;
+                slow.stop();
                 Loaded loaded;
                 try { loaded = get(); }
                 catch (Exception failure) {
@@ -357,8 +372,8 @@ final class CodeTab extends JPanel {
                     loaded = plain(Text.t("code.failed", String.valueOf(cause.getMessage())));
                 }
                 large = loaded.text().length() > LARGE_CHARS || lines(loaded.text()) > LARGE_LINES;
-                area.setCodeFoldingEnabled(!large);
-                area.setMarkOccurrences(!large);
+                area.setCodeFoldingEnabled(!large && settings.codeFolding());
+                area.setMarkOccurrences(!large && settings.markOccurrences());
                 area.setSyntaxEditingStyle(loaded.style());
                 area.setText(loaded.text());
                 area.discardAllEdits();
@@ -372,6 +387,12 @@ final class CodeTab extends JPanel {
             }
         };
         loading.execute();
+    }
+
+    private void loadingText() {
+        if (ready) return;
+        area.setSyntaxEditingStyle(SyntaxConstants.SYNTAX_STYLE_NONE);
+        area.setText(Text.t("code.loading"));
     }
 
     private static Loaded plain(String text) { return new Loaded(text, SyntaxConstants.SYNTAX_STYLE_NONE, Map.of(), List.of(), Map.of()); }
@@ -561,91 +582,81 @@ final class CodeTab extends JPanel {
         return Text.t("code.caret", line, column);
     }
 
-    /** Colors and font for the current theme and font size. */
+    /** Colors, font and the editor choices of the settings. */
     void applyLook() {
-        String file = Theme.dark() ? "dark.xml" : "idea.xml";
-        try (var in = RSyntaxTextArea.class.getResourceAsStream("/org/fife/ui/rsyntaxtextarea/themes/" + file)) {
-            org.fife.ui.rsyntaxtextarea.Theme.load(in).apply(area);
-        } catch (java.io.IOException | RuntimeException ignored) { }
-        area.setFont(Theme.codeFont(settings.fontSize()));
-        scroll.getGutter().setLineNumberFont(Theme.codeFont(Math.max(GuiSettings.MIN_FONT, settings.fontSize() - 1)));
-        if (Theme.dark()) darkScheme(area); else lightScheme(area);
-        editorColors(area);
+        look(area, settings);
+        area.setLineWrap(settings.wordWrap());
+        area.setHighlightCurrentLine(settings.highlightLine());
+        area.setCodeFoldingEnabled(settings.codeFolding() && !large);
+        area.setMarkOccurrences(settings.markOccurrences() && !large);
+        scroll.setLineNumbersEnabled(settings.lineNumbers());
+        scroll.setFoldIndicatorEnabled(settings.codeFolding());
         var palette = Theme.palette();
-        scroll.getGutter().setBackground(palette.editor());
-        scroll.getGutter().setLineNumberColor(Theme.dark() ? new Color(0x4E4E56) : new Color(0xA8A8B2));
-        scroll.getGutter().setCurrentLineNumberColor(Theme.dark() ? Theme.ACCENT : palette.accentText());
-        scroll.getGutter().setBorderColor(palette.editor());
-        scroll.getGutter().setFoldIndicatorForeground(Theme.lineStrong());
-        scroll.getGutter().setFoldBackground(palette.editor());
+        var gutter = scroll.getGutter();
+        gutter.setLineNumberFont(Theme.codeFont(Math.max(GuiSettings.MIN_FONT, settings.fontSize() - 1)));
+        gutter.setIconRowHeaderInheritsGutterBackground(true);
+        gutter.setBackground(palette.editor());
+        errors.setBackground(palette.editor());
+        gutter.setLineNumberColor(Theme.blend(palette.editor(), palette.muted(), 0.6));
+        gutter.setCurrentLineNumberColor(Theme.dark() ? Theme.ACCENT : palette.accentText());
+        gutter.setBorderColor(palette.editor());
+        gutter.setFoldIndicatorForeground(palette.borderStrong());
+        gutter.setFoldBackground(palette.editor());
         strip.setBackground(Theme.accentSoft());
-        find.updateUI();
+        SwingUtilities.updateComponentTreeUI(find);
+        // The editor's menu is not part of the window: a new look reaches it here.
+        if (isDisplayable() && area.getPopupMenu() != null) SwingUtilities.updateComponentTreeUI(area.getPopupMenu());
     }
 
-    /** Phase G8: the editor surface of the current palette; shared with the comparison view. */
-    static void editorColors(RSyntaxTextArea area) {
+    private static final Map<String,org.fife.ui.rsyntaxtextarea.Theme> BASE = new HashMap<>();
+
+    /** The editor's own theme file for light or dark, read once: every tab used to parse it again. */
+    private static org.fife.ui.rsyntaxtextarea.Theme base(boolean dark) {
+        return BASE.computeIfAbsent(dark ? "dark.xml" : "idea.xml", file -> {
+            try (var in = RSyntaxTextArea.class.getResourceAsStream("/org/fife/ui/rsyntaxtextarea/themes/" + file)) {
+                return org.fife.ui.rsyntaxtextarea.Theme.load(in);
+            } catch (java.io.IOException missing) { throw new java.io.UncheckedIOException(missing); }
+        });
+    }
+
+    /** The code surface, syntax colors and font of the current look; shared with the comparison view. */
+    static void look(RSyntaxTextArea area, GuiSettings settings) {
+        base(Theme.dark()).apply(area);
+        area.setFont(Theme.codeFont(settings.fontSize()));
+        syntax(area);
         var palette = Theme.palette();
+        var mark = Theme.alpha(Theme.ACCENT, Theme.dark() ? 46 : 40);
         area.setBackground(palette.editor());
         area.setCurrentLineHighlightColor(palette.currentLine());
         area.setSelectionColor(palette.codeSelection());
         area.setCaretColor(Theme.dark() ? Theme.ACCENT : palette.accentText());
-        area.setMarkOccurrencesColor(Theme.alpha(Theme.ACCENT, Theme.dark() ? 46 : 40));
-        area.setMatchedBracketBGColor(Theme.alpha(Theme.ACCENT, Theme.dark() ? 46 : 40));
+        area.setMarkOccurrencesColor(mark);
+        area.setMatchedBracketBGColor(mark);
         area.setMatchedBracketBorderColor(Theme.ACCENT);
         area.setFadeCurrentLineHighlight(false);
     }
 
-    /** Phase G8: the light editor keeps the logic of the dark one: keywords in a dark orange, quiet comments, green strings. */
-    static void lightScheme(RSyntaxTextArea area) {
+    /** Keywords in the accent, types in a softer shade of it, green strings, quiet comments; darker tones on white. */
+    private static void syntax(RSyntaxTextArea area) {
+        boolean dark = Theme.dark();
+        var palette = Theme.palette();
+        Color accent = Theme.accent(Theme.look().accent());
+        Color keyword = dark ? accent : Theme.blend(accent, Color.BLACK, 0.36), type = dark ? Theme.blend(accent, Color.WHITE, 0.33) : Theme.blend(accent, Color.BLACK, 0.5);
+        Color string = new Color(dark ? 0xA6D189 : 0x2E7D32), number = new Color(dark ? 0xE5C07B : 0x1750A0), annotation = new Color(dark ? 0xC0A0F0 : 0x7A4BB0);
         var scheme = area.getSyntaxScheme();
-        color(scheme, Token.RESERVED_WORD, 0xB8530A);
-        color(scheme, Token.RESERVED_WORD_2, 0xB8530A);
-        color(scheme, Token.DATA_TYPE, 0x8A4A12);
-        color(scheme, Token.LITERAL_STRING_DOUBLE_QUOTE, 0x2E7D32);
-        color(scheme, Token.LITERAL_CHAR, 0x2E7D32);
-        color(scheme, Token.LITERAL_NUMBER_DECIMAL_INT, 0x1750A0);
-        color(scheme, Token.LITERAL_NUMBER_FLOAT, 0x1750A0);
-        color(scheme, Token.LITERAL_NUMBER_HEXADECIMAL, 0x1750A0);
-        color(scheme, Token.LITERAL_BOOLEAN, 0xB8530A);
-        color(scheme, Token.ANNOTATION, 0x7A4BB0);
-        color(scheme, Token.COMMENT_EOL, 0x8A8A94);
-        color(scheme, Token.COMMENT_MULTILINE, 0x8A8A94);
-        color(scheme, Token.COMMENT_DOCUMENTATION, 0x7A7A86);
-        color(scheme, Token.IDENTIFIER, 0x1F1F23);
-        color(scheme, Token.FUNCTION, 0x1F1F23);
-        color(scheme, Token.OPERATOR, 0x3F3F46);
-        color(scheme, Token.SEPARATOR, 0x3F3F46);
+        color(scheme, keyword, Token.RESERVED_WORD, Token.RESERVED_WORD_2, Token.LITERAL_BOOLEAN);
+        color(scheme, type, Token.DATA_TYPE);
+        color(scheme, string, Token.LITERAL_STRING_DOUBLE_QUOTE, Token.LITERAL_CHAR);
+        color(scheme, number, Token.LITERAL_NUMBER_DECIMAL_INT, Token.LITERAL_NUMBER_FLOAT, Token.LITERAL_NUMBER_HEXADECIMAL);
+        color(scheme, annotation, Token.ANNOTATION);
+        color(scheme, palette.muted(), Token.COMMENT_EOL, Token.COMMENT_MULTILINE, Token.COMMENT_DOCUMENTATION);
+        color(scheme, palette.text(), Token.IDENTIFIER, Token.FUNCTION);
+        color(scheme, Theme.blend(palette.secondary(), palette.text(), 0.5), Token.OPERATOR, Token.SEPARATOR);
         area.setSyntaxScheme(scheme);
     }
 
-    private static String hex(Color color) { return String.format("#%06X", color.getRGB() & 0xFFFFFF); }
-
-    /** Near-black editor colors with keywords in the orange accent; shared with the comparison view. */
-    static void darkScheme(RSyntaxTextArea area) {
-        var scheme = area.getSyntaxScheme();
-        color(scheme, Token.RESERVED_WORD, 0xFF8A1F);
-        color(scheme, Token.RESERVED_WORD_2, 0xFF8A1F);
-        color(scheme, Token.DATA_TYPE, 0xFFB366);
-        color(scheme, Token.LITERAL_STRING_DOUBLE_QUOTE, 0xA6D189);
-        color(scheme, Token.LITERAL_CHAR, 0xA6D189);
-        color(scheme, Token.LITERAL_NUMBER_DECIMAL_INT, 0xE5C07B);
-        color(scheme, Token.LITERAL_NUMBER_FLOAT, 0xE5C07B);
-        color(scheme, Token.LITERAL_NUMBER_HEXADECIMAL, 0xE5C07B);
-        color(scheme, Token.LITERAL_BOOLEAN, 0xFF8A1F);
-        color(scheme, Token.ANNOTATION, 0xC0A0F0);
-        color(scheme, Token.COMMENT_EOL, 0x6B6B73);
-        color(scheme, Token.COMMENT_MULTILINE, 0x6B6B73);
-        color(scheme, Token.COMMENT_DOCUMENTATION, 0x7A7A82);
-        color(scheme, Token.IDENTIFIER, 0xE4E4E7);
-        color(scheme, Token.FUNCTION, 0xE4E4E7);
-        color(scheme, Token.OPERATOR, 0xC8C8CE);
-        color(scheme, Token.SEPARATOR, 0xC8C8CE);
-        area.setSyntaxScheme(scheme);
-    }
-
-    private static void color(SyntaxScheme scheme, int type, int rgb) {
-        var style = scheme.getStyle(type);
-        if (style != null) style.foreground = new Color(rgb);
+    private static void color(SyntaxScheme scheme, Color color, int... types) {
+        for (int type : types) if (scheme.getStyle(type) != null) scheme.getStyle(type).foreground = color;
     }
 
     void focusEditor() { area.requestFocusInWindow(); }

@@ -112,6 +112,12 @@ final class UsageLocator {
         return found > 0 ? found : from.isClass() ? -1 : first + 1;
     }
 
+    /** The 1-based line of a member's header in the bytecode view, or -1; the names are the ones the view shows. */
+    static int member(String text, ReferenceIndex.Ref member) {
+        int line = header(text.split("\n", -1), member, UnaryOperator.identity());
+        return line < 0 ? -1 : line + 1;
+    }
+
     /** The line index of a member's header: {@code "  [modifiers] name(desc)"} or {@code "  [modifiers] desc name"}. */
     private static int header(String[] lines, ReferenceIndex.Ref member, UnaryOperator<String> names) {
         String key = member.isMethod() ? member.name() + mapDescriptor(member.descriptor(), names) : mapDescriptor(member.descriptor(), names) + " " + member.name();

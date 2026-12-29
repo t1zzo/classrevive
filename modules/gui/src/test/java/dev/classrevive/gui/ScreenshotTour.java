@@ -17,6 +17,9 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  * {@code -Pclassrevive.screenshots...} properties through (see the module's build script).
  */
 class ScreenshotTour {
+    /** {@code -Pclassrevive.screenshots.themes=LIGHT,DARK} (the default) picks the themes. */
+    private static final java.util.List<GuiSettings.ThemeChoice> THEMES = java.util.Arrays.stream(
+        System.getProperty("classrevive.screenshots.themes", "LIGHT,DARK").split(",")).map(GuiSettings.ThemeChoice::valueOf).toList();
     @TempDir Path directory;
 
     @Test void tour() throws Exception {
@@ -39,7 +42,7 @@ class ScreenshotTour {
         String result = System.getProperty("classrevive.screenshots.result");
         if (result != null) settings.remember(Path.of(result));
         settings.remember(jar);
-        for (var theme : new GuiSettings.ThemeChoice[] {GuiSettings.ThemeChoice.LIGHT, GuiSettings.ThemeChoice.DARK}) {
+        for (var theme : THEMES) {
             String suffix = theme.name().toLowerCase();
             // Phase G8: the first run, with no recent files, shows how ClassRevive works instead of the recent list.
             var fresh = GuiSettings.load(directory.resolve("fresh-" + suffix + ".properties"));
@@ -105,15 +108,25 @@ class ScreenshotTour {
                     settle();
                     shot(window, out.resolve("14-skidfuscator-reversed-" + suffix + ".png"));
                 }
-                if (theme == GuiSettings.ThemeChoice.LIGHT) {
-                    dialog(new GoToClassDialog(window, window.workspace(), x -> { }), out.resolve("09-goto.png"));
-                    dialog(onEdt(() -> new SettingsDialog(window, settings)), out.resolve("10-settings.png"));
+                if (theme == THEMES.getFirst()) {
+                    dialog(onEdt(() -> quickOpen(window, "c")), out.resolve("09-quick-open.png"));
+                    dialog(onEdt(() -> quickOpen(window, "")), out.resolve("09b-quick-open-empty.png"));
+                    for (String page : SettingsDialog.PAGES)
+                        dialog(onEdt(() -> { var made = new SettingsDialog(window, settings); made.show(page); return made; }), out.resolve("10-settings-" + page + ".png"));
                     dialog(onEdt(() -> new DecompileDialog(window, settings, java.util.List.of())), out.resolve("11-decompile-options.png"));
                 }
             } finally {
                 SwingUtilities.invokeAndWait(window::dispose);
             }
         }
+    }
+
+    private static QuickOpen quickOpen(MainWindow window, String text) {
+        var workspace = window.workspace();
+        var box = new QuickOpen(window, QuickOpen.Mode.EVERYTHING, new QuickOpen.Contents(workspace, window.commands(), java.util.List.of(Path.of("demo", "app.jar").toAbsolutePath()),
+            workspace.classes().stream().limit(3).toList(), java.util.List.of()), entry -> { });
+        box.type(text);
+        return box;
     }
 
     private static void resultTour(GuiSettings settings, Path result, Path out, String suffix) throws Exception {

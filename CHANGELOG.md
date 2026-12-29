@@ -4,6 +4,18 @@ All notable changes to ClassRevive are listed here. The format follows [Keep a C
 
 ## [Unreleased]
 
+### Desktop application
+
+- **Find anything** (Ctrl+K, or the box in the toolbar): classes, every command and recent files in one list. `>` shows only commands and `@` the fields and methods of the open class (also Ctrl+F12).
+- **Go to class no longer freezes the window.** Each letter used to lay out the whole list again: 6 to 14 seconds with 684 classes on one machine, now a few hundredths of a second.
+- A cleaner window: a shorter toolbar, the bottom panel only while it has something to show, fewer lines and boxes, lists that keep their rhythm.
+- **Preview tabs.** A single click in the explorer shows a class in one reusable tab; a double click keeps it. Ctrl+Shift+T reopens the tab just closed.
+- **Settings in five pages**, with a preview of each theme. New: soft dark and high contrast themes, five accent colors, text size, spacing, code font, line wrap, line numbers, current line, marked occurrences, folding, packages as a tree, how many tabs stay open, reopening the last file and its tabs, a taskbar notice when a decompile ends, the memory in use (now hidden unless asked for), and back to defaults.
+- Automatic reversal of recognized obfuscation can be turned on and off in the settings; a notice already pointed to that option, which did not exist.
+- Search in code runs while you type, on several threads, with whole words and regular expressions.
+- Alt+1, Alt+2 and Alt+3 show or hide the panels, F11 leaves only the code, Alt+Z wraps long lines. The window's size and its panels' sizes are remembered.
+- A folder of class files opens as one program, as on the command line, and the file chooser lists every format the application reads.
+
 ### Fixed
 
 - On Windows, an engine that deletes its own temporary folders while it runs, as JADX does, could occasionally be stopped and reported as failed (`WORKER_RUNTIME_FAILURE`, `AccessDeniedException`). A folder caught in the middle of being deleted is now skipped.

@@ -47,12 +47,33 @@ class WorkspaceTest {
         assertEquals(1, resourceOnly.getChildAt(1).getChildCount(), "one resource matches");
     }
 
+    @Test void opensAFolderOfClassesAsOneProgramAndExplainsAnyOtherFolder() throws Exception {
+        Fixtures.jar(directory);
+        var workspace = Workspace.openInput(directory.resolve("fixture-classes"), directory.resolve("cache"));
+        assertEquals(5, workspace.classes().size());
+        assertEquals("fixture-classes", workspace.displayName());
+        assertTrue(workspace.bytecode(workspace.classItem("demo/Main").orElseThrow()).contains("describe"));
+        Path empty = Files.createDirectories(directory.resolve("empty"));
+        assertThrows(Workspace.Unreadable.class, () -> Workspace.openInput(empty, directory.resolve("cache")));
+    }
+
+    @Test void packagesCanBeATreeWithoutRowsThatHoldOnlyOnePackage() throws Exception {
+        var workspace = Workspace.openInput(Fixtures.jar(directory), directory.resolve("cache"));
+        var classes = (DefaultMutableTreeNode) ExplorerPanel.build(workspace, "", null, GuiSettings.Packages.TREE, new HashMap<>()).getChildAt(0);
+        var demo = (DefaultMutableTreeNode) classes.getChildAt(0);
+        assertEquals(1, classes.getChildCount());
+        assertEquals(new ExplorerPanel.Package("demo", "demo", 5), demo.getUserObject(), "counts what is below it too");
+        assertEquals(new ExplorerPanel.Package("demo.shapes", "shapes", 4), ((DefaultMutableTreeNode) demo.getChildAt(0)).getUserObject());
+        var shapes = (DefaultMutableTreeNode) ((DefaultMutableTreeNode) ExplorerPanel.build(workspace, "circle", null, GuiSettings.Packages.TREE, new HashMap<>()).getChildAt(0)).getChildAt(0);
+        assertEquals("demo.shapes", ((ExplorerPanel.Package) shapes.getUserObject()).label(), "one row for demo and shapes");
+    }
+
     @Test void ranksGoToClassMatchesByPrefixFirst() throws Exception {
         var workspace = Workspace.openInput(Fixtures.jar(directory), directory.resolve("cache"));
         assertEquals(List.of("demo/shapes/Circle", "demo/shapes/Color", "demo/shapes/Circle$Builder"),
-            GoToClassDialog.rank(workspace.classes(), "c").stream().map(Workspace.ClassItem::name).toList());
-        assertEquals("demo/shapes/Shape", GoToClassDialog.rank(workspace.classes(), "shapes.sh").getFirst().name());
-        assertTrue(GoToClassDialog.rank(workspace.classes(), "zzz").isEmpty());
+            QuickOpen.rank(workspace.classes(), "c").stream().map(Workspace.ClassItem::name).toList());
+        assertEquals("demo/shapes/Shape", QuickOpen.rank(workspace.classes(), "shapes.sh").getFirst().name());
+        assertTrue(QuickOpen.rank(workspace.classes(), "zzz").isEmpty());
     }
 
     @Test void decompilesAndReopensTheResultWithEvidenceByTheInputsNames() throws Exception {

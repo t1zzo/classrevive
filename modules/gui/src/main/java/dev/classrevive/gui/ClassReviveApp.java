@@ -30,16 +30,17 @@ public final class ClassReviveApp {
         }
         var settings = GuiSettings.load();
         Text.use(settings.language());
-        // Phase G8: listing the installed fonts (for the code font) takes a moment on first use; it starts now, in the
-        // background, instead of when the first panel asks for it on the event thread.
-        Thread.ofVirtual().name("classrevive-fonts").start(() -> Theme.codeFont(settings.fontSize()));
+        // Listing the installed fonts (for the code font) takes a moment on first use; it starts now, in the background,
+        // instead of when the first panel asks for it on the event thread.
+        Thread.ofVirtual().name("classrevive-fonts").start(Theme::codeFamilies);
         // Phase G8: "follow the system" asks Windows for its app mode here, not on the event thread.
-        boolean dark = Theme.dark(settings.theme());
+        var look = Theme.look(settings);
         SwingUtilities.invokeLater(() -> {
-            Theme.install(dark);
+            Theme.install(look);
             var window = new MainWindow(settings);
             window.setVisible(true);
             if (file != null) window.openPath(file.toAbsolutePath().normalize());
+            else if (settings.reopenLast()) window.reopenSession();
         });
     }
 

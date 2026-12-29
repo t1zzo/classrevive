@@ -10,57 +10,86 @@ import java.util.function.BiConsumer;
 import javax.swing.*;
 
 /**
- * Phase G3: search the selected sources of the current result; results open the class at the line. Phase G8: each hit
- * shows its class, its line as a badge and the code with the match highlighted.
+ * Search in the selected sources of the current result, as you type; results open the class at the line. Each hit shows its
+ * class, its line and the code with the match marked.
  */
 final class SearchPanel extends JPanel {
     static final int LIMIT = 2000;
 
-    private final JTextField field = new JTextField(28);
-    private final JCheckBox matchCase = new JCheckBox(Text.t("search.matchCase"));
-    private final JButton run = new JButton(Text.t("search.run"));
+    private final JTextField field = new JTextField(34);
+    private final JToggleButton matchCase = option("Aa", "search.matchCase"), wholeWord = option("W", "search.wholeWord"), regex = option(".*", "search.regex");
     private final JLabel status = Ui.muted("");
     private final DefaultListModel<SourceSearch.Hit> model = new DefaultListModel<>();
     private final JList<SourceSearch.Hit> results = new JList<>(model);
     private final BiConsumer<String,Integer> open;
+    private final Timer typing = new Timer(250, e -> search());
     private Workspace workspace;
     private AtomicBoolean cancelled = new AtomicBoolean();
-    private String lastQuery = "";
-    private boolean lastCase;
 
     /** {@code open} receives the input's class name and the 1-based line. */
     SearchPanel(BiConsumer<String,Integer> open) {
         super(new BorderLayout());
         this.open = open;
         var top = new JPanel(new FlowLayout(FlowLayout.LEFT, Ui.GAP, 6));
-        top.setBorder(Ui.padding(4, 8, 2, 8));
+        top.setBorder(Ui.padding(2, 8, 2, 8));
         field.putClientProperty(FlatClientProperties.PLACEHOLDER_TEXT, Text.t("search.placeholder"));
         field.putClientProperty(FlatClientProperties.TEXT_FIELD_LEADING_ICON, Icons.of(Icons.Glyph.SEARCH, 14));
         field.putClientProperty(FlatClientProperties.TEXT_FIELD_SHOW_CLEAR_BUTTON, true);
-        run.setIcon(Icons.of(Icons.Glyph.SEARCH, 13));
-        top.add(field); top.add(matchCase); top.add(run); top.add(status);
+        field.getAccessibleContext().setAccessibleName(Text.t("search.placeholder"));
+        var options = new JToolBar();
+        options.setFloatable(false);
+        options.setOpaque(false);
+        options.setBorder(null);
+        for (var button : List.of(matchCase, wholeWord, regex)) { options.add(button); button.addActionListener(e -> search()); }
+        field.putClientProperty(FlatClientProperties.TEXT_FIELD_TRAILING_COMPONENT, options);
+        top.add(field); top.add(status);
         add(top, BorderLayout.NORTH);
-        results.setCellRenderer(new Renderer(() -> lastQuery, () -> lastCase));
-        results.setFixedCellHeight(26);
+        results.setCellRenderer(new Renderer());
+        results.setPrototypeCellValue(new SourceSearch.Hit("Example", java.nio.file.Path.of("Example.java"), 1, "x".repeat(120), 0, 1));
         var scroll = new JScrollPane(results);
         scroll.setBorder(Ui.topLine());
+        scroll.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
         add(scroll, BorderLayout.CENTER);
-        run.addActionListener(e -> search());
+        typing.setRepeats(false);
         field.addActionListener(e -> search());
+        field.getDocument().addDocumentListener(new javax.swing.event.DocumentListener() {
+            @Override public void insertUpdate(javax.swing.event.DocumentEvent e) { typing.restart(); }
+            @Override public void removeUpdate(javax.swing.event.DocumentEvent e) { typing.restart(); }
+            @Override public void changedUpdate(javax.swing.event.DocumentEvent e) { typing.restart(); }
+        });
+        field.addKeyListener(new KeyAdapter() {
+            @Override public void keyPressed(KeyEvent event) {
+                if (event.getKeyCode() != KeyEvent.VK_DOWN || model.isEmpty()) return;
+                if (results.isSelectionEmpty()) results.setSelectedIndex(0);
+                results.requestFocusInWindow();
+            }
+        });
         results.addMouseListener(new MouseAdapter() {
             @Override public void mouseClicked(MouseEvent event) { if (event.getClickCount() == 2) openSelected(); }
         });
         results.getInputMap().put(KeyStroke.getKeyStroke("ENTER"), "open");
         results.getActionMap().put("open", new AbstractAction() { @Override public void actionPerformed(ActionEvent e) { openSelected(); } });
+        applyLook();
         attach(null);
     }
+
+    private static JToggleButton option(String text, String key) {
+        var button = new JToggleButton(text);
+        button.setToolTipText(Text.t(key));
+        button.getAccessibleContext().setAccessibleName(Text.t(key));
+        button.setFocusable(false);
+        return button;
+    }
+
+    void applyLook() { results.setFixedCellHeight(Theme.row(26)); }
 
     void attach(Workspace workspace) {
         this.workspace = workspace;
         cancelled.set(true);
         model.clear();
         boolean ready = workspace != null && workspace.decompiled();
-        field.setEnabled(ready); run.setEnabled(ready); matchCase.setEnabled(ready);
+        for (var part : List.of(field, matchCase, wholeWord, regex)) part.setEnabled(ready);
+        field.putClientProperty(FlatClientProperties.OUTLINE, null);
         status.setText(ready ? "" : Text.t("search.needsResult"));
     }
 
@@ -71,26 +100,30 @@ final class SearchPanel extends JPanel {
     }
 
     private void search() {
-        if (workspace == null || !workspace.decompiled() || field.getText().isEmpty()) return;
+        typing.stop();
+        if (workspace == null || !workspace.decompiled()) return;
         cancelled.set(true);
+        field.putClientProperty(FlatClientProperties.OUTLINE, null);
+        if (field.getText().isEmpty()) { model.clear(); status.setText(""); return; }
+        SourceSearch.Query query;
+        try { query = new SourceSearch.Query(field.getText(), matchCase.isSelected(), wholeWord.isSelected(), regex.isSelected()); }
+        catch (java.util.regex.PatternSyntaxException invalid) {
+            field.putClientProperty(FlatClientProperties.OUTLINE, FlatClientProperties.OUTLINE_ERROR);
+            status.setText(Text.t("search.badRegex", invalid.getDescription()));
+            return;
+        }
         var flag = new AtomicBoolean();
         cancelled = flag;
-        String query = field.getText();
-        boolean caseSensitive = matchCase.isSelected();
-        lastQuery = query;
-        lastCase = caseSensitive;
         var root = workspace.result().output().resolve(ResultIndex.SELECTION).resolve("sources");
-        model.clear();
         status.setText(Text.t("search.running"));
         new SwingWorker<List<SourceSearch.Hit>,Void>() {
-            @Override protected List<SourceSearch.Hit> doInBackground() throws Exception {
-                return SourceSearch.search(root, query, caseSensitive, LIMIT, flag::get);
-            }
+            @Override protected List<SourceSearch.Hit> doInBackground() throws Exception { return SourceSearch.search(root, query, LIMIT, flag::get); }
             @Override protected void done() {
                 if (flag.get()) return;
                 try {
                     var hits = get();
-                    hits.forEach(model::addElement);
+                    model.clear();
+                    model.addAll(hits);
                     status.setText(hits.isEmpty() ? Text.t("search.none") : hits.size() >= LIMIT ? Text.t("search.limit", LIMIT) : Text.t("search.count", hits.size()));
                 } catch (Exception failure) {
                     status.setText(Text.t("search.failed", String.valueOf(failure.getMessage())));
@@ -101,53 +134,22 @@ final class SearchPanel extends JPanel {
 
     /** For tests and the screenshot tour: searches {@code text} as if typed and run. */
     void searchFor(String text) { field.setText(text); search(); }
+    List<SourceSearch.Hit> hits() { return java.util.Collections.list(model.elements()); }
 
     private void openSelected() {
         var hit = results.getSelectedValue();
         if (hit != null && workspace != null) open.accept(workspace.originalOf(hit.className()), hit.line());
     }
 
-    /** Phase G8: the line with each match in bold accent; at most 160 characters around the first match. */
-    static String highlight(String line, String query, boolean caseSensitive, String color) {
-        if (query == null || query.isEmpty()) return Ui.escape(line);
-        String haystack = caseSensitive ? line : line.toLowerCase(java.util.Locale.ROOT), needle = caseSensitive ? query : query.toLowerCase(java.util.Locale.ROOT);
-        // Lower-casing can change a string's length (some Unicode letters): then the offsets no longer match, so no highlight.
-        if (haystack.length() != line.length()) return Ui.escape(line.length() > 160 ? line.substring(0, 160) + "…" : line);
-        int first = haystack.indexOf(needle);
-        int from = first > 60 ? first - 60 : 0;
-        String shown = line.substring(from, Math.min(line.length(), from + 160));
-        String lower = haystack.substring(from, Math.min(line.length(), from + 160));
-        var out = new StringBuilder(from > 0 ? "…" : "");
-        int at = 0;
-        for (int hit = lower.indexOf(needle); hit >= 0 && !needle.isEmpty(); hit = lower.indexOf(needle, at)) {
-            out.append(Ui.escape(shown.substring(at, hit))).append("<b><font color='").append(color).append("'>")
-                .append(Ui.escape(shown.substring(hit, hit + needle.length()))).append("</font></b>");
-            at = hit + needle.length();
+    private static final class Renderer implements ListCellRenderer<SourceSearch.Hit> {
+        private final Cell cell = new Cell(true);
+        @Override public Component getListCellRendererComponent(JList<? extends SourceSearch.Hit> list, SourceSearch.Hit hit, int index, boolean selected, boolean focus) {
+            var code = Theme.codeFont(list.getFont().getSize());
+            cell.row(list, selected, Icons.kind('C', ExplorerPanel.kindColor('C'), null))
+                .strong(Ui.visible(hit.className().substring(hit.className().lastIndexOf('/') + 1))).add(" " + hit.line() + "   ", Theme.muted(), null)
+                .marked(hit.text().replace('\t', ' '), hit.from(), hit.to(), code, code.deriveFont(Font.BOLD));
+            cell.setToolTipText(Ui.visible(hit.className().replace('/', '.')) + ":" + hit.line());
+            return cell;
         }
-        out.append(Ui.escape(shown.substring(at)));
-        return out.toString();
-    }
-
-    private static final class Renderer extends DefaultListCellRenderer {
-        private final java.util.function.Supplier<String> query;
-        private final java.util.function.BooleanSupplier caseSensitive;
-        Renderer(java.util.function.Supplier<String> query, java.util.function.BooleanSupplier caseSensitive) { this.query = query; this.caseSensitive = caseSensitive; }
-
-        @Override public Component getListCellRendererComponent(JList<?> list, Object value, int index, boolean selected, boolean focus) {
-            super.getListCellRendererComponent(list, value, index, selected, false);
-            if (value instanceof SourceSearch.Hit hit) {
-                String simple = hit.className().substring(hit.className().lastIndexOf('/') + 1);
-                String muted = hex(selected ? getForeground() : Theme.muted()), accent = hex(selected ? getForeground() : Theme.accentText());
-                String code = highlight(hit.text().strip(), query.get(), caseSensitive.getAsBoolean(), accent);
-                setText("<html><b>" + Ui.escape(simple) + "</b>&nbsp;<font color='" + muted + "'>:" + hit.line() + "</font>&nbsp;&nbsp;"
-                    + "<font face='" + Theme.codeFont(12).getFamily() + "'>" + code + "</font></html>");
-                setIcon(Icons.kind('C', ExplorerPanel.kindColor('C'), null));
-                setIconTextGap(8);
-                setToolTipText(Ui.visible(hit.className().replace('/', '.')) + ":" + hit.line());
-            }
-            return this;
-        }
-
-        private static String hex(Color color) { return String.format("#%06X", color.getRGB() & 0xFFFFFF); }
     }
 }
