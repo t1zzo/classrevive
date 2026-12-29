@@ -78,6 +78,19 @@ class MainWindowSmokeTest {
                 SwingUtilities.invokeAndWait(() -> window.openClass(window.workspace().classItem("demo/shapes/Circle").orElseThrow(), 4));
                 var circle = onEdt(() -> (CodeTab) window.tabs().getSelectedComponent());
                 waitFor(() -> onEdt(() -> circle.content().contains("class Circle") && circle.caretText().startsWith("Ln 4,")));
+                // Going to a member puts the caret where it is written, in the source and in the bytecode.
+                SwingUtilities.invokeAndWait(() -> circle.goToMember("radius", "D"));
+                assertTrue(onEdt(circle::caretLine).endsWith("double radius;"), onEdt(circle::caretLine));
+                SwingUtilities.invokeAndWait(() -> circle.goToMember("area", "()D"));
+                assertTrue(onEdt(circle::caretLine).contains("double area()"), onEdt(circle::caretLine));
+                SwingUtilities.invokeAndWait(() -> { circle.select(CodeTab.BYTECODE); circle.goToMember("area", "()D"); });
+                waitFor(() -> onEdt(() -> circle.ready() && circle.caretLine().contains("area()D")));
+                // Every command the quick-open box lists is there, among them the ones that hide panels.
+                var focus = onEdt(window::commands).stream().filter(command -> command.name().equals(Text.t("view.focus"))).findFirst().orElseThrow();
+                SwingUtilities.invokeAndWait(focus.run());
+                assertFalse(onEdt(() -> window.explorer().isVisible()), "only the code");
+                SwingUtilities.invokeAndWait(focus.run());
+                assertTrue(onEdt(() -> window.explorer().isVisible()));
                 SwingUtilities.invokeAndWait(() -> window.openClass(window.workspace().classItem("demo/shapes/Shape").orElseThrow()));
                 // Compare engines opens a side-by-side tab for the current class.
                 SwingUtilities.invokeAndWait(() -> window.compare.actionPerformed(null));

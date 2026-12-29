@@ -63,9 +63,9 @@ Com o JDK 21 e uma cópia do repositório, rode `./gradlew :cli:installDist` (`.
 
 Abra `bin/classrevive-gui` (no Windows, dê dois cliques em `bin\classrevive-gui.bat`). O idioma segue o do sistema e pode ser trocado em **Configurações** (Ctrl+,).
 
-1. **Abra um arquivo.** Use **Abrir arquivo…** ou arraste um `.jar`, `.class`, `.apk` ou `.exe` para a janela. O explorador à esquerda mostra na hora os pacotes, as classes e os recursos; dá para ler o bytecode de qualquer classe antes de descompilar.
-2. **Descompile.** Aperte **F5** (ou o botão laranja **Descompilar**). O painel de atividade, embaixo, mostra cada etapa ao vivo, e o botão de parar cancela. **Descompilar com opções…** deixa escolher os descompiladores, o limite de tempo e as bibliotecas de que o programa precisa; os padrões servem para começar.
-3. **Leia o resultado.** Clique numa classe. O código escolhido abre com cores, números de linha e dobras. A caixa **Visão**, em cima, troca para a versão de um descompilador específico ou para o bytecode.
+1. **Abra um arquivo.** Use **Abrir arquivo…** ou arraste um `.jar`, `.class`, `.apk` ou `.exe` para a janela. **Abrir uma pasta** aceita uma pasta de arquivos `.class`, como a `classes` de um build, ou um resultado que o ClassRevive já gravou. O explorador à esquerda mostra na hora os pacotes, as classes e os recursos; dá para ler o bytecode de qualquer classe antes de descompilar.
+2. **Descompile.** Aperte **F5** (ou o botão laranja **Descompilar**). O painel de atividade, embaixo, mostra cada etapa ao vivo, e o botão vermelho **Cancelar** interrompe. **Descompilar com opções…** deixa escolher os descompiladores, o limite de tempo e as bibliotecas de que o programa precisa; os padrões servem para começar.
+3. **Leia o resultado.** Clique numa classe para pré-visualizá-la; dois cliques mantêm a aba aberta. O código escolhido abre com cores, números de linha e dobras. Os botões acima do editor trocam para a versão de um descompilador específico ou para o bytecode.
 
 O que a tela mostra:
 
@@ -78,15 +78,19 @@ Atalhos úteis:
 | Tecla | Ação |
 |---|---|
 | F5 | Descompilar |
-| Ctrl+N | Ir para uma classe pelo nome |
-| Ctrl+F / Ctrl+Shift+F | Procurar no arquivo atual / pesquisar em todo o código |
+| Ctrl+K | Buscar tudo: classe, comando ou arquivo recente (`>` só comandos, `@` campos e métodos da classe aberta) |
+| Ctrl+N / Ctrl+F12 | Ir para uma classe pelo nome / para um campo ou método da classe aberta |
+| Ctrl+F / Ctrl+Shift+F | Procurar no arquivo atual / pesquisar em todo o código, com palavras inteiras e expressões regulares |
+| Ctrl+Shift+T | Reabrir a aba que acabou de ser fechada |
+| F11, Alt+1 / Alt+2 / Alt+3 | Mostrar só o código, mostrar ou esconder o explorador, o inspetor e o painel de baixo |
+| Alt+Z | Quebrar linhas longas |
 | Ctrl+clique, Alt+Esquerda / Alt+Direita | Abrir a classe sob o mouse, voltar e avançar |
 | Ctrl+D | Comparar dois descompiladores lado a lado |
 | Alt+F7 | Encontrar os usos da classe, do método ou do campo sob o cursor |
 | Ctrl+Alt+H | Hierarquia de chamadas de um método |
-| Ctrl+, | Configurações: tema (escuro ou claro), idioma (português ou inglês), tamanho da fonte, descompiladores padrão, limite de tempo, pasta de resultados |
+| Ctrl+, | Configurações: temas, cor de destaque, tamanho do texto, espaçamento, idioma, fonte do código e opções do editor, abas, organização dos pacotes, descompiladores padrão, reversão automática, o que abre ao iniciar, pasta de resultados |
 
-Cada descompilação grava uma pasta nova dentro da pasta de resultados (no Windows, por padrão, `%APPDATA%\ClassRevive\workspaces`), com a mesma organização da linha de comando abaixo. **Abrir resultado…** reabre qualquer uma dessas pastas, e **Exportar projeto…** salva o código como projeto de IDE ou como zip.
+Cada descompilação grava uma pasta nova dentro da pasta de resultados (no Windows, por padrão, `%APPDATA%\ClassRevive\workspaces`), com a mesma organização da linha de comando abaixo. **Abrir pasta…** reabre qualquer uma dessas pastas, e **Exportar projeto…** salva o código como projeto de IDE ou como zip.
 
 ## 5. A linha de comando
 

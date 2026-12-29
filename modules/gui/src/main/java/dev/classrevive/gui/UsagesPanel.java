@@ -54,7 +54,7 @@ final class UsagesPanel extends JPanel {
         add(top, BorderLayout.NORTH);
         tree.setRootVisible(false);
         tree.setShowsRootHandles(true);
-        tree.setRowHeight(24);
+        tree.setRowHeight(Theme.row(24));
         tree.setCellRenderer(new Renderer());
         tree.getSelectionModel().setSelectionMode(TreeSelectionModel.SINGLE_TREE_SELECTION);
         tree.addMouseListener(new MouseAdapter() {
@@ -216,43 +216,37 @@ final class UsagesPanel extends JPanel {
         return text;
     }
 
-    private final class Renderer extends DefaultTreeCellRenderer {
+    private final class Renderer implements TreeCellRenderer {
+        private final Cell cell = new Cell(false);
         @Override public Component getTreeCellRendererComponent(JTree tree, Object value, boolean selected, boolean expanded, boolean leaf, int row, boolean focus) {
-            super.getTreeCellRendererComponent(tree, value, selected, expanded, leaf, row, focus);
-            setFont(tree.getFont());
+            cell.row(tree, selected, null);
             switch (((DefaultMutableTreeNode) value).getUserObject()) {
                 case ClassGroup group -> {
-                    String muted = String.format("#%06X", (selected ? getForeground() : Theme.muted()).getRGB() & 0xFFFFFF);
-                    setText("<html><b>" + Ui.escape(simple(group.treeName())) + "</b> &nbsp;<font color='" + muted + "'>" + Ui.escape(packageOf(group.treeName()))
-                        + " · " + group.count() + "</font></html>");
-                    setIcon(Icons.kind('C', ExplorerPanel.kindColor('C'), null));
+                    String pkg = packageOf(group.treeName());
+                    cell.row(tree, selected, Icons.kind('C', ExplorerPanel.kindColor('C'), null)).strong(simple(group.treeName()))
+                        .quiet(pkg.isEmpty() ? String.valueOf(group.count()) : pkg + " · " + group.count());
                 }
-                case MemberGroup group -> { setText(member(group.from(), treeNames) + "  (" + group.count() + ")"); setIcon(Icons.of(Icons.Glyph.GOTO, 14)); }
+                case MemberGroup group -> cell.row(tree, selected, Icons.of(Icons.Glyph.GOTO, 14)).text(member(group.from(), treeNames)).quiet(String.valueOf(group.count()));
                 case SiteNode site -> {
                     var usage = site.usage();
-                    String muted = String.format("#%06X", (selected ? getForeground() : Theme.muted()).getRGB() & 0xFFFFFF);
-                    String text = "<font color='" + muted + "'>" + Ui.escape(Text.t("usages.kind." + usage.site().kind().name())) + "</font>&nbsp; <b>"
-                        + Ui.escape(describe(usage.site().target(), treeNames)) + "</b>";
-                    if (usage.via() != null) text += " <font color='" + muted + "'>" + Ui.escape(Text.t("usages.via", describe(usage.via(), treeNames))) + "</font>";
-                    if (usage.site().line() > 0) text += " <font color='" + muted + "'>\u00b7 " + Ui.escape(Text.t("usages.line", usage.site().line())) + "</font>";
-                    setText("<html>" + text + "</html>");
-                    setIcon(Icons.of(Icons.Glyph.FORWARD, 12, selected ? null : Theme.accentText()));
+                    cell.row(tree, selected, Icons.of(Icons.Glyph.FORWARD, 12, selected ? null : Theme.accentText()))
+                        .add(Text.t("usages.kind." + usage.site().kind().name()) + "  ", Theme.muted(), null).strong(describe(usage.site().target(), treeNames));
+                    if (usage.via() != null) cell.quiet(Text.t("usages.via", describe(usage.via(), treeNames)));
+                    if (usage.site().line() > 0) cell.quiet("· " + Text.t("usages.line", usage.site().line()));
                 }
                 case CallerNode caller -> {
                     var node = caller.node();
-                    String text = describe(node.method(), treeNames);
-                    if (!node.sites().isEmpty()) text += "  · " + Text.t("usages.sites", node.sites().size());
-                    if (node.cycle()) text += "  " + Text.t("usages.cycle");
-                    else if (node.cut()) text += "  " + Text.t("usages.cut");
-                    setText(text);
-                    setIcon(Icons.of(node.sites().isEmpty() ? Icons.Glyph.GOTO : Icons.Glyph.BACK, 14));
+                    cell.row(tree, selected, Icons.of(node.sites().isEmpty() ? Icons.Glyph.GOTO : Icons.Glyph.BACK, 14)).text(describe(node.method(), treeNames));
+                    if (!node.sites().isEmpty()) cell.quiet("· " + Text.t("usages.sites", node.sites().size()));
+                    if (node.cycle()) cell.quiet(Text.t("usages.cycle"));
+                    else if (node.cut()) cell.quiet(Text.t("usages.cut"));
                 }
                 case null, default -> { }
             }
-            return this;
+            return cell;
         }
 
-        private String packageOf(String treeName) {
+        private static String packageOf(String treeName) {
             int slash = treeName.lastIndexOf('/');
             return slash < 0 ? "" : Ui.visible(treeName.substring(0, slash).replace('/', '.'));
         }

@@ -92,7 +92,7 @@ Chaque classe réécrite est contrôlée par le vérificateur de la JVM sans êt
 
 | Domaine | Ce que vous obtenez |
 |---|---|
-| Application de bureau | Explorateur de classes avec filtre de confiance, progression en direct, marques par méthode, comparaison côte à côte des moteurs, usages, hiérarchie d'appels, recherche, thèmes clair et sombre, anglais et portugais ([guide](docs/getting-started.md#4-the-desktop-application)) |
+| Application de bureau | Un seul champ pour trouver classes, commandes et membres, explorateur de classes avec filtre de confiance, progression en direct, marques par méthode, comparaison côte à côte des moteurs, usages, hiérarchie d'appels, recherche au fil de la frappe, quatre thèmes, anglais et portugais ([guide](docs/getting-started.md#4-the-desktop-application)) |
 | Mieux qu'un seul moteur | Fichiers et méthodes de différents moteurs combinés, erreurs de compilation réparées dans le corps des méthodes, chaque changement gardé seulement si les preuves s'améliorent ([comment](ARCHITECTURE.md#selection-and-composition)) |
 | Bibliothèques manquantes | Fournissez les vôtres avec `--classpath` ; sinon des remplaçantes sont déduites et le résultat le signale ([limites](docs/cli-reference.md#selection-evidence-and-limits)) |
 | Diagnostic | Indices de réflexion, de chargement de classes et de cryptographie, empreinte du compilateur, bibliothèques connues, tri facultatif du code natif avec Ghidra ([diagnose](docs/cli-reference.md#diagnose)) |

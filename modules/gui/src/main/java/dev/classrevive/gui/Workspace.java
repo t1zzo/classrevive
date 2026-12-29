@@ -85,14 +85,16 @@ public final class Workspace {
 
     /**
      * Inventories a {@code .jar} or {@code .class}. Any other file is identified from its bytes first (Phase 2CE); a jar
-     * found inside it is copied, as data, into {@code cache} and inventoried from there.
+     * found inside it is copied, as data, into {@code cache} and inventoried from there. A folder of class files is taken as
+     * one program, like {@code classrevive decompile} does.
      */
     public static Workspace openInput(Path file, Path cache) throws IOException {
         file = file.toAbsolutePath().normalize();
-        if (!Files.isRegularFile(file)) throw new Unreadable(Text.t("error.notAFile", file.getFileName()), file.toString());
+        boolean folder = InputIdentifier.classFolder(file);
+        if (!folder && !Files.isRegularFile(file)) throw new Unreadable(Text.t(Files.isDirectory(file) ? "error.notResult" : "error.notAFile", file.getFileName()), file.toString());
         InputIdentifier.Identification identification = null;
         Path inspected = file;
-        if (!InputIdentifier.direct(file)) {
+        if (folder || !InputIdentifier.direct(file)) {
             identification = InputIdentifier.identify(file);
             if (!identification.javaAvailable())
                 throw new Unreadable(Text.t("error.noJava", file.getFileName(), identification.format()), identification.text());
@@ -103,6 +105,7 @@ public final class Workspace {
         }
         var workspace = new Workspace(file, inspected, identification, inventory(inspected));
         workspace.obfuscation = detect(inspected);
+        workspace.keys();
         return workspace;
     }
 
@@ -115,6 +118,7 @@ public final class Workspace {
         workspace.label = index.output().getFileName().toString();
         workspace.obfuscation = detect(snapshot);
         workspace.attach(index);
+        workspace.keys();
         return workspace;
     }
 
@@ -155,7 +159,8 @@ public final class Workspace {
     public DecompileRequest request(List<dev.classrevive.engine.DecompilerEngine> engines, int timeoutSeconds, boolean stubs, List<Path> dependencies,
                                     GuiSettings settings) throws IOException {
         return new DecompileRequest(input, newOutput(settings.workspaceDirectory(), displayName()), engines,
-            RequestLimits.timeoutSeconds(timeoutSeconds), dependencies, settings.engineCache() ? settings.engineCacheDirectory() : null, stubs);
+            RequestLimits.timeoutSeconds(timeoutSeconds), dependencies, settings.engineCache() ? settings.engineCacheDirectory() : null, stubs)
+            .withDeobfuscation(settings.deobfuscate());
     }
 
     /** {@code root/<name>-<yyyyMMdd-HHmmss>}, with {@code -2}, {@code -3}... when taken; the folder itself is not created. */
@@ -229,6 +234,23 @@ public final class Workspace {
     public Inventory inventory() { return inventory; }
     public List<ClassItem> classes() { return classes; }
     public Optional<ClassItem> classItem(String name) { return Optional.ofNullable(byName.get(name)); }
+
+    /** A class with the lower-case names every filter compares against, made once instead of at each keystroke. */
+    record Key(ClassItem item, String simple, String full, boolean nested) {}
+    private volatile List<Key> keys;
+
+    /** Every class by its simple name, ignoring case. */
+    List<Key> keys() {
+        var made = keys;
+        if (made == null) keys = made = keys(classes);
+        return made;
+    }
+
+    static List<Key> keys(List<ClassItem> classes) {
+        return classes.stream().map(item -> new Key(item, item.simpleName().toLowerCase(Locale.ROOT),
+                item.name().replace('/', '.').toLowerCase(Locale.ROOT), item.simpleName().contains("$")))
+            .sorted(Comparator.comparing(Key::simple).thenComparing(key -> key.item().name())).toList();
+    }
 
     private volatile Map<String,List<String>> bySimpleName;
 

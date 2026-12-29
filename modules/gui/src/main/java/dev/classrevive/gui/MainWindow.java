@@ -21,13 +21,11 @@ import java.util.function.UnaryOperator;
 import javax.swing.*;
 
 /**
- * Phase G3: the main window. Explorer on the left, editor tabs in the middle, inspector on the right, activity and search
- * below. Every slow step (opening, decompiling, searching, exporting) runs off the event thread; a decompile can be
+ * The main window. Explorer on the left, editor tabs in the middle, inspector on the right; activity, search and usages
+ * open below when there is something to show. Every slow step (opening, decompiling, searching, exporting) runs off the event thread; a decompile can be
  * cancelled at any time and its worker processes stop with it.
  */
 final class MainWindow extends JFrame {
-    static final int MAX_TABS = 24;
-
     private final GuiSettings settings;
     private final CardLayout cards = new CardLayout();
     private final JPanel center = new JPanel(cards);
@@ -59,7 +57,16 @@ final class MainWindow extends JFrame {
     private final JProgressBar busy = new JProgressBar();
     private final List<Action> workspaceActions = new ArrayList<>(), resultActions = new ArrayList<>();
     private final JMenu recentMenu = new JMenu(Text.t("menu.recent"));
-    private final JCheckBoxMenuItem inspectorItem = new JCheckBoxMenuItem(), bottomItem = new JCheckBoxMenuItem();
+    private final JCheckBoxMenuItem explorerItem = new JCheckBoxMenuItem(), inspectorItem = new JCheckBoxMenuItem(), bottomItem = new JCheckBoxMenuItem(),
+        focusItem = new JCheckBoxMenuItem(), wrapItem = new JCheckBoxMenuItem();
+    /** Whether the bottom panel is open now, and whether only the running decompile opened it (then it closes again). */
+    private boolean bottomShown, bottomForRun;
+    private boolean focusMode, placed;
+    /** The tab a single click in the explorer opened; the next single click reuses it. */
+    private Component preview;
+    /** The classes shown last, newest first, for the quick-open box; and the classes of closed tabs, for reopening. */
+    private final Deque<String> visited = new ArrayDeque<>(), closed = new ArrayDeque<>();
+    private Rectangle normalBounds;
     private Workspace workspace;
     private List<Path> dependencies = new ArrayList<>();
     private Thread running;
@@ -67,7 +74,7 @@ final class MainWindow extends JFrame {
 
     final Action open, openResult, decompile, decompileOptions, cancel, goToClass, searchCode, exportProject, exportSources, openReport,
         openFolder, closeWorkspace, find, closeTab, copyName, settingsAction, overview, zoomIn, zoomOut, shortcuts, about, exit,
-        back, forward, compare, findUsages, callHierarchy, toggleTheme, closeOthers, closeAll;
+        back, forward, compare, findUsages, callHierarchy, toggleTheme, closeOthers, closeAll, quickOpen, commandList, goToMember, reopenTab;
     /** Phase G4: where the user was (a class tab and its caret), for Alt+Left and Alt+Right. */
     record Place(String className, int caret) {}
     private final Deque<Place> backStack = new ArrayDeque<>(), forwardStack = new ArrayDeque<>();
@@ -85,7 +92,7 @@ final class MainWindow extends JFrame {
         decompile = Ui.action(Text.t("action.decompile"), Icons.of(Icons.Glyph.PLAY, 16, Theme.ON_ACCENT), Ui.key("F5"), () -> decompile(false));
         decompileOptions = Ui.action(Text.t("action.decompileOptions"), null, Ui.key("shift F5"), () -> decompile(true));
         cancel = Ui.action(Text.t("action.cancel"), Icons.of(Icons.Glyph.STOP), Ui.key("ctrl shift F5"), this::cancel);
-        goToClass = Ui.action(Text.t("action.goToClass"), Icons.of(Icons.Glyph.GOTO), Ui.key("ctrl N"), this::goToClass);
+        goToClass = Ui.action(Text.t("action.goToClass"), Icons.of(Icons.Glyph.GOTO), Ui.key("ctrl N"), () -> quickOpen(QuickOpen.Mode.CLASSES, ""));
         searchCode = Ui.action(Text.t("action.search"), Icons.of(Icons.Glyph.SEARCH), Ui.key("ctrl shift F"), this::searchCode);
         exportProject = Ui.action(Text.t("action.exportProject"), Icons.of(Icons.Glyph.EXPORT), Ui.key("ctrl E"), this::exportProject);
         exportSources = Ui.action(Text.t("action.exportSources"), null, null, this::exportSources);
@@ -93,7 +100,7 @@ final class MainWindow extends JFrame {
         openFolder = Ui.action(Text.t("action.openFolder"), Icons.of(Icons.Glyph.FOLDER), null, () -> { if (result() != null) Ui.open(this, result().output()); });
         closeWorkspace = Ui.action(Text.t("action.close"), null, null, this::closeWorkspace);
         find = Ui.action(Text.t("action.find"), null, Ui.key("ctrl F"), () -> { if (tabs.getSelectedComponent() instanceof CodeTab tab) tab.openFind(); });
-        closeTab = Ui.action(Text.t("action.closeTab"), null, Ui.key("ctrl W"), () -> { int i = tabs.getSelectedIndex(); if (i >= 0) tabs.removeTabAt(i); });
+        closeTab = Ui.action(Text.t("action.closeTab"), null, Ui.key("ctrl W"), () -> close(tabs.getSelectedIndex()));
         copyName = Ui.action(Text.t("action.copyName"), null, Ui.key("ctrl shift C"), this::copyName);
         settingsAction = Ui.action(Text.t("action.settings"), Icons.of(Icons.Glyph.SETTINGS), Ui.key("ctrl COMMA"), this::editSettings);
         overview = Ui.action(Text.t("action.overview"), Icons.of(Icons.Glyph.REPORT), Ui.key("ctrl shift H"), this::showOverview);
@@ -111,33 +118,41 @@ final class MainWindow extends JFrame {
             () -> applyTheme(Theme.dark() ? GuiSettings.ThemeChoice.LIGHT : GuiSettings.ThemeChoice.DARK));
         closeOthers = Ui.action(Text.t("action.closeOthers"), null, null, () -> closeTabs(tabs.getSelectedIndex()));
         closeAll = Ui.action(Text.t("action.closeAll"), null, null, () -> closeTabs(-1));
-        workspaceActions.addAll(List.of(decompile, decompileOptions, goToClass, closeWorkspace, findUsages, callHierarchy));
+        quickOpen = Ui.action(Text.t("action.quickOpen"), Icons.of(Icons.Glyph.SEARCH), Ui.key("ctrl K"), () -> quickOpen(QuickOpen.Mode.EVERYTHING, ""));
+        commandList = Ui.action(Text.t("action.commands"), null, Ui.key("ctrl shift P"), () -> quickOpen(QuickOpen.Mode.EVERYTHING, ">"));
+        goToMember = Ui.action(Text.t("action.goToMember"), null, Ui.key("ctrl F12"), () -> { if (!members().isEmpty()) quickOpen(QuickOpen.Mode.MEMBERS, ""); });
+        reopenTab = Ui.action(Text.t("action.reopenTab"), null, Ui.key("ctrl shift T"), this::reopenTab);
+        workspaceActions.addAll(List.of(decompile, decompileOptions, goToClass, closeWorkspace, findUsages, callHierarchy, goToMember, reopenTab));
         resultActions.addAll(List.of(searchCode, exportProject, exportSources, openReport, openFolder, overview, compare));
 
         welcome = new WelcomePanel(settings, open, openResult, this::openPath, () -> { settings.clearRecent(); saveSettings(); refreshRecent(); });
         inspector = new InspectorPanel(() -> decompile(false));
-        explorer = new ExplorerPanel(this::openClass, this::openResource, this::selected);
+        explorer = new ExplorerPanel(settings, this::openClass, this::openResource, this::selected);
         activity = new ActivityPanel(cancel);
         search = new SearchPanel((name, line) -> workspace.classItem(name).ifPresent(item -> openClass(item, line)));
         usages = new UsagesPanel(this::openSite, () -> { if (usageIndex != null) usageIndex.cancel(); });
-        explorer.popup(List.of(
-            Ui.action(Text.t("action.findUsages"), null, Ui.key("alt F7"), () -> { if (explorer.selected() instanceof ExplorerPanel.ClassNode node) classUsages(node.item()); }),
-            Ui.action(Text.t("action.memberUsages"), null, null, () -> { if (explorer.selected() instanceof ExplorerPanel.ClassNode node) memberOf(node.item(), false); }),
-            Ui.action(Text.t("action.callHierarchy"), null, Ui.key("ctrl alt H"), () -> { if (explorer.selected() instanceof ExplorerPanel.ClassNode node) memberOf(node.item(), true); })));
+        explorer.popup(Arrays.asList(
+            nodeAction("action.openClass", KeyStroke.getKeyStroke("ENTER"), this::openClass),
+            nodeAction("action.compare", null, this::compare),
+            nodeAction("action.copyName", null, this::copyName), null,
+            nodeAction("action.findUsages", Ui.key("alt F7"), this::classUsages),
+            nodeAction("action.memberUsages", null, item -> memberOf(item, false)),
+            nodeAction("action.callHierarchy", Ui.key("ctrl alt H"), item -> memberOf(item, true))));
 
         tabs.putClientProperty(FlatClientProperties.TABBED_PANE_TAB_CLOSABLE, true);
-        tabs.putClientProperty(FlatClientProperties.TABBED_PANE_TAB_CLOSE_CALLBACK, (BiConsumer<JTabbedPane,Integer>) (pane, index) -> pane.removeTabAt(index));
+        tabs.putClientProperty(FlatClientProperties.TABBED_PANE_TAB_CLOSE_CALLBACK, (BiConsumer<JTabbedPane,Integer>) (pane, index) -> close(index));
         tabs.putClientProperty(FlatClientProperties.TABBED_PANE_TAB_TYPE, FlatClientProperties.TABBED_PANE_TAB_TYPE_UNDERLINED);
         tabs.putClientProperty(FlatClientProperties.TABBED_PANE_SCROLL_BUTTONS_POLICY, FlatClientProperties.TABBED_PANE_POLICY_AS_NEEDED);
         tabs.setTabLayoutPolicy(JTabbedPane.SCROLL_TAB_LAYOUT);
-        tabs.addChangeListener(e -> caret.setText(tabs.getSelectedComponent() instanceof CodeTab tab ? tab.caretText() : ""));
+        tabs.addChangeListener(e -> tabChanged());
         tabs.addMouseListener(new MouseAdapter() {
             @Override public void mousePressed(MouseEvent event) { tabMenu(event); }
             @Override public void mouseReleased(MouseEvent event) { tabMenu(event); }
             @Override public void mouseClicked(MouseEvent event) {
                 // Phase G8: a middle click closes a tab, as in browsers and IDEs.
                 int index = tabs.indexAtLocation(event.getX(), event.getY());
-                if (index >= 0 && SwingUtilities.isMiddleMouseButton(event)) tabs.removeTabAt(index);
+                if (index >= 0 && SwingUtilities.isMiddleMouseButton(event)) close(index);
+                else if (index >= 0 && event.getClickCount() == 2) keep(tabs.getComponentAt(index));
             }
         });
         var emptyTabs = emptyEditor();
@@ -146,7 +161,7 @@ final class MainWindow extends JFrame {
         editorArea.add(tabs, "tabs");
         tabs.addContainerListener(new ContainerAdapter() {
             @Override public void componentAdded(ContainerEvent e) { ((CardLayout) editorArea.getLayout()).show(editorArea, "tabs"); }
-            @Override public void componentRemoved(ContainerEvent e) { if (tabs.getTabCount() == 0) ((CardLayout) editorArea.getLayout()).show(editorArea, "empty"); }
+            @Override public void componentRemoved(ContainerEvent e) { if (e.getChild() == preview) preview = null; if (tabs.getTabCount() == 0) ((CardLayout) editorArea.getLayout()).show(editorArea, "empty"); }
         });
 
         bottom.addTab(Text.t("bottom.activity"), activity);
@@ -154,6 +169,11 @@ final class MainWindow extends JFrame {
         bottom.addTab(Text.t("bottom.usages"), usages);
         bottom.putClientProperty(FlatClientProperties.TABBED_PANE_TAB_HEIGHT, 28);
         bottom.putClientProperty(FlatClientProperties.TABBED_PANE_TAB_TYPE, FlatClientProperties.TABBED_PANE_TAB_TYPE_UNDERLINED);
+        var hide = iconOnly(Ui.action(Text.t("view.hideBottom"), Icons.of(Icons.Glyph.CLOSE, 13, Theme.secondary()), Ui.key("alt 3"), () -> showBottom(false)));
+        var trailing = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
+        trailing.setOpaque(false);
+        trailing.add(hide);
+        bottom.putClientProperty(FlatClientProperties.TABBED_PANE_TRAILING_COMPONENT, trailing);
         bottom.setBorder(Ui.topLine());
         vertical = new JSplitPane(JSplitPane.VERTICAL_SPLIT, editorArea, bottom);
         vertical.setResizeWeight(1);
@@ -161,7 +181,7 @@ final class MainWindow extends JFrame {
         inner = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, vertical, inspector);
         inner.setResizeWeight(1);
         inner.setBorder(BorderFactory.createEmptyBorder());
-        explorer.setPreferredSize(new Dimension(300, 400));
+        for (var side : List.of(explorer, inspector, bottom)) side.setMinimumSize(new Dimension(GuiSettings.MIN_PANEL, GuiSettings.MIN_PANEL));
         outer = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, explorer, inner);
         outer.setBorder(BorderFactory.createEmptyBorder());
         center.add(welcome.scroller(), "welcome");
@@ -190,22 +210,41 @@ final class MainWindow extends JFrame {
         }
         memoryClock.start();
         refreshMemory();
-        inspectorItem.setSelected(settings.showInspector());
-        bottomItem.setSelected(settings.showActivity());
+        memory.setVisible(settings.showMemory());
+        bottomShown = settings.showActivity();
+        refreshPanelItems();
         refreshRecent();
         refreshActions();
-        setSize(1380, 860);
         setMinimumSize(new Dimension(960, 600));
-        setLocationRelativeTo(null);
-        SwingUtilities.invokeLater(() -> { outer.setDividerLocation(300); inner.setDividerLocation(inner.getWidth() - 300); vertical.setDividerLocation(vertical.getHeight() - 236); });
+        place();
         status(Text.t("status.ready"));
+    }
+
+    /** The window where it was last time, when that is still on a screen; else a comfortable size in the middle. */
+    private void place() {
+        var last = settings.window();
+        boolean visible = last != null && Arrays.stream(GraphicsEnvironment.getLocalGraphicsEnvironment().getScreenDevices())
+            .map(screen -> screen.getDefaultConfiguration().getBounds().intersection(last)).anyMatch(part -> part.width >= 200 && part.height >= 120);
+        if (visible) setBounds(last);
+        else { setSize(1380, 860); setLocationRelativeTo(null); }
+        if (settings.maximized()) setExtendedState(MAXIMIZED_BOTH);
+        addComponentListener(new ComponentAdapter() {
+            @Override public void componentResized(ComponentEvent e) { remember(); }
+            @Override public void componentMoved(ComponentEvent e) { remember(); }
+            private void remember() { if (isShowing() && (getExtendedState() & (MAXIMIZED_BOTH | ICONIFIED)) == 0) normalBounds = getBounds(); }
+        });
+    }
+
+    private Action nodeAction(String text, KeyStroke key, Consumer<Workspace.ClassItem> run) {
+        return Ui.action(Text.t(text), null, key, () -> { if (explorer.selected() instanceof ExplorerPanel.ClassNode node) run.accept(node.item()); });
     }
 
     // ----- opening -----------------------------------------------------------------------------------------------
 
     private void chooseInput() {
         var chooser = chooser();
-        chooser.setFileFilter(new javax.swing.filechooser.FileNameExtensionFilter(Text.t("files.inputs"), "jar", "class", "exe", "zip", "war", "jmod"));
+        chooser.setFileFilter(new javax.swing.filechooser.FileNameExtensionFilter(Text.t("files.inputs"),
+            "jar", "class", "exe", "zip", "war", "ear", "aar", "apk", "dex", "jmod", "tar", "gz", "tgz"));
         chooser.setAcceptAllFileFilterUsed(true);
         if (chooser.showOpenDialog(this) == JFileChooser.APPROVE_OPTION) openPath(chooser.getSelectedFile().toPath());
     }
@@ -224,11 +263,15 @@ final class MainWindow extends JFrame {
         return chooser;
     }
 
-    /** Opens an input file, or a result folder (one holding {@code report.json}). */
-    void openPath(Path path) {
+    /** Opens an input (a file, or a folder of class files) or a result folder (one holding {@code report.json}). */
+    void openPath(Path path) { openPath(path, List.of()); }
+
+    /** The file and tabs of the last session. */
+    void reopenSession() { if (settings.sessionPath() != null && Files.exists(settings.sessionPath())) openPath(settings.sessionPath(), settings.sessionTabs()); }
+
+    private void openPath(Path path, List<String> classes) {
         if (running != null) { Ui.info(this, Text.t("app.name"), Text.t("busy.decompiling")); return; }
         if (opening) return;
-        boolean folder = Files.isDirectory(path);
         if (!Files.exists(path)) {
             settings.forget(path);
             saveSettings();
@@ -236,21 +279,19 @@ final class MainWindow extends JFrame {
             Ui.error(this, Text.t("error.title"), Text.t("error.missing", path), null);
             return;
         }
-        if (folder && !Files.isRegularFile(path.resolve("report.json"))) {
-            Ui.error(this, Text.t("error.title"), Text.t("error.notResult", path.getFileName()), null);
-            return;
-        }
+        boolean result = Files.isRegularFile(path.resolve("report.json"));
         opening = true;
         busy(true, Text.t("status.opening", Ui.visible(String.valueOf(path.getFileName()))));
         new SwingWorker<Workspace,Void>() {
             @Override protected Workspace doInBackground() throws Exception {
-                return folder ? Workspace.openResult(path) : Workspace.openInput(path, settings.cacheDirectory());
+                return result ? Workspace.openResult(path) : Workspace.openInput(path, settings.cacheDirectory());
             }
             @Override protected void done() {
                 opening = false;
                 busy(false, " ");
                 try {
                     show(get());
+                    for (String name : classes) workspace.classItem(name).ifPresent(item -> show(item, true));
                     settings.remember(path);
                     saveSettings();
                     refreshRecent();
@@ -272,6 +313,8 @@ final class MainWindow extends JFrame {
         usages.indexing("", false);
         backStack.clear();
         forwardStack.clear();
+        visited.clear();
+        closed.clear();
         dependencies = new ArrayList<>();
         tabs.removeAll();
         explorer.show(opened);
@@ -349,7 +392,9 @@ final class MainWindow extends JFrame {
         }
         var target = workspace;
         settingsAction.setEnabled(false);
+        bottomForRun = !bottomShown;
         showBottom(activity);
+        taskbar(true);
         activity.start(target.displayName(), request.engines().stream().map(engine -> engine.id()).toList());
         busy(true, Text.t("status.decompiling", Ui.visible(target.displayName())));
         var listener = new JobListener() {
@@ -404,7 +449,7 @@ final class MainWindow extends JFrame {
             }
             SwingUtilities.invokeLater(() -> activity.note(Text.t("skid.done", result.linkedClasses(), result.output())));
             return new Reversed(new DecompileRequest(result.jar(), request.output(), request.engines(), request.timeout(), request.dependencies(),
-                request.engineCache(), request.stubs()), folder);
+                request.engineCache(), request.stubs()).withDeobfuscation(settings.deobfuscate()), folder);
         } catch (IOException | RuntimeException failure) {
             String reason = String.valueOf(failure.getMessage());
             SwingUtilities.invokeLater(() -> activity.note(Text.t("skid.fallback", reason)));
@@ -414,6 +459,7 @@ final class MainWindow extends JFrame {
 
     private void reversedAndDecompiled(Workspace original, Workspace reversed) {
         running = null;
+        finished(true);
         busy(false, summary(reversed.result()));
         activity.finish(Text.t("activity.done", summary(reversed.result())), true);
         settingsAction.setEnabled(true);
@@ -433,6 +479,7 @@ final class MainWindow extends JFrame {
 
     private void decompiled(Workspace target, ResultIndex index) {
         running = null;
+        finished(true);
         busy(false, summary(index));
         activity.finish(Text.t("activity.done", summary(index)), true);
         settingsAction.setEnabled(true);
@@ -453,11 +500,30 @@ final class MainWindow extends JFrame {
 
     private void stopped(String outcome, Throwable failure) {
         running = null;
+        finished(false);
         busy(false, outcome);
         activity.finish(outcome, false);
         settingsAction.setEnabled(true);
         refreshActions();
         if (failure != null) reportFailure(Text.t("error.decompileFailed"), failure);
+    }
+
+    /** The panel a decompile opened closes again when it went well; the taskbar stops, and calls when nobody is looking. */
+    private void finished(boolean well) {
+        if (well && bottomForRun && bottom.getSelectedComponent() == activity) showBottom(false);
+        bottomForRun = false;
+        taskbar(false);
+    }
+
+    private void taskbar(boolean working) {
+        try {
+            if (!Taskbar.isTaskbarSupported()) return;
+            var bar = Taskbar.getTaskbar();
+            if (bar.isSupported(Taskbar.Feature.PROGRESS_STATE_WINDOW)) bar.setWindowProgressState(this, working ? Taskbar.State.INDETERMINATE : Taskbar.State.OFF);
+            if (working || isActive() || !settings.notifyWhenDone()) return;
+            if (bar.isSupported(Taskbar.Feature.USER_ATTENTION_WINDOW)) bar.requestWindowUserAttention(this);
+            else if (bar.isSupported(Taskbar.Feature.USER_ATTENTION)) bar.requestUserAttention(true, false);
+        } catch (RuntimeException unavailable) { /* a courtesy: the window itself shows the outcome */ }
     }
 
     static String summary(ResultIndex index) {
@@ -471,27 +537,65 @@ final class MainWindow extends JFrame {
 
     void openClass(Workspace.ClassItem item) { openClass(item, -1); }
 
+    /** From the explorer: a single click ({@code keep} false) only previews, and leaves the keyboard in the tree. */
+    void openClass(Workspace.ClassItem item, boolean keep) {
+        if (keep) { openClass(item); return; }
+        remember();
+        show(item, false);
+    }
+
     void openClass(Workspace.ClassItem item, int line) {
         remember();
-        show(item);
-        var tab = (CodeTab) find("class:" + item.name());
+        var tab = show(item, true);
         if (line > 0) { tab.select(ResultIndex.SELECTION); tab.goToLine(line); }
         tab.focusEditor();
-        explorer.reveal(item.name());
     }
 
     /** Selects the class's tab, opening it when needed; no history entry. */
-    private CodeTab show(Workspace.ClassItem item) {
+    private CodeTab show(Workspace.ClassItem item, boolean keep) {
         var tab = (CodeTab) find("class:" + item.name());
         if (tab == null) {
             tab = CodeTab.forClass(workspace, item, settings, caret::setText);
             tab.navigator(name -> workspace.classItem(name).ifPresent(this::openClass));
             tab.contextActions(List.of(findUsages, callHierarchy));
             tab.onDecompile(decompile);
-            addTab(tab, tabIcon(item));
-        }
+            addTab(tab, tabIcon(item), keep);
+        } else if (keep) keep(tab);
         tabs.setSelectedComponent(tab);
         return tab;
+    }
+
+    /** Makes a preview tab a normal one. */
+    private void keep(Component tab) {
+        if (tab == null || tab != preview) return;
+        preview = null;
+        tabs.setTitleAt(tabs.indexOfComponent(tab), ((CodeTab) tab).title());
+    }
+
+    /** The explorer, the inspector and the status bar follow the tab in front. */
+    private void tabChanged() {
+        if (!(tabs.getSelectedComponent() instanceof CodeTab tab)) { caret.setText(""); return; }
+        caret.setText(tab.caretText());
+        var item = tab.classItem();
+        if (item == null || workspace == null) return;
+        visited.remove(item.name());
+        visited.push(item.name());
+        while (visited.size() > MAX_HISTORY) visited.removeLast();
+        if (settings.followEditor()) explorer.reveal(item.name());
+        else inspector.show(workspace, new ExplorerPanel.ClassNode(item));
+    }
+
+    private void close(int index) {
+        if (index < 0 || index >= tabs.getTabCount()) return;
+        if (tabs.getComponentAt(index) instanceof CodeTab tab && tab.classItem() != null) { closed.remove(tab.classItem().name()); closed.push(tab.classItem().name()); }
+        tabs.removeTabAt(index);
+    }
+
+    private void reopenTab() {
+        while (workspace != null && !closed.isEmpty()) {
+            var item = workspace.classItem(closed.pop());
+            if (item.isPresent()) { openClass(item.get()); return; }
+        }
     }
 
     /** Phase G4: the current class tab and caret go on the back stack; a new move clears the forward stack. */
@@ -513,10 +617,9 @@ final class MainWindow extends JFrame {
             if (item.isEmpty()) continue;
             if (tabs.getSelectedComponent() instanceof CodeTab current && current.classItem() != null)
                 to.push(new Place(current.classItem().name(), current.caret()));
-            var tab = show(item.get());
+            var tab = show(item.get(), false);
             tab.caret(place.caret());
             tab.focusEditor();
-            explorer.reveal(place.className());
             break;
         }
         refreshHistory();
@@ -535,6 +638,11 @@ final class MainWindow extends JFrame {
         else if (tabs.getSelectedComponent() instanceof CompareTab) return;
         if (item == null && explorer.selected() instanceof ExplorerPanel.ClassNode node) item = node.item();
         if (item == null) { status(Text.t("compare.pick")); return; }
+        compare(item);
+    }
+
+    private void compare(Workspace.ClassItem item) {
+        if (result() == null) { status(Text.t("search.needsResult")); return; }
         if (result().candidates().size() < 2) { status(Text.t("compare.oneCandidate")); return; }
         for (int i = 0; i < tabs.getTabCount(); i++)
             if (tabs.getComponentAt(i) instanceof CompareTab open && open.key.equals("compare:" + item.name())) { tabs.setSelectedIndex(i); return; }
@@ -543,18 +651,22 @@ final class MainWindow extends JFrame {
         tabs.setSelectedComponent(compareTab);
     }
 
-    private void openResource(Workspace.ResourceItem item) {
+    private void openResource(Workspace.ResourceItem item, boolean keep) {
         var tab = (CodeTab) find("resource:" + item.entry());
-        if (tab == null) { tab = CodeTab.forResource(workspace, item, settings, caret::setText); addTab(tab, Icons.of(Icons.Glyph.RESOURCE, 14)); }
+        if (tab == null) { tab = CodeTab.forResource(workspace, item, settings, caret::setText); addTab(tab, Icons.of(Icons.Glyph.RESOURCE, 14), keep); }
+        else if (keep) keep(tab);
         tabs.setSelectedComponent(tab);
+        if (keep) tab.focusEditor();
     }
 
-    private void addTab(CodeTab tab, Icon icon) {
-        tabs.addTab(tab.title(), icon, tab, tab.tooltip());
-        while (tabs.getTabCount() > MAX_TABS) {
-            int oldest = tabs.getComponentAt(0) instanceof OverviewPanel ? 1 : 0;
-            tabs.removeTabAt(oldest);
-        }
+    /** A preview takes the place of the one before it, with its title in italics. */
+    private void addTab(CodeTab tab, Icon icon, boolean keep) {
+        int at = keep || preview == null ? -1 : tabs.indexOfComponent(preview);
+        String title = keep ? tab.title() : "<html><i>" + Ui.escape(tab.title()) + "</i></html>";
+        tabs.insertTab(title, icon, tab, tab.tooltip(), at < 0 ? tabs.getTabCount() : at);
+        if (at >= 0) tabs.removeTabAt(at + 1);
+        if (!keep) preview = tab;
+        while (tabs.getTabCount() > settings.maxTabs()) close(tabs.getComponentAt(0) instanceof OverviewPanel ? 1 : 0);
     }
 
     private Component find(String key) {
@@ -577,9 +689,57 @@ final class MainWindow extends JFrame {
 
     // ----- navigation and search --------------------------------------------------------------------------------
 
-    private void goToClass() {
-        if (workspace == null) return;
-        new GoToClassDialog(this, workspace, this::openClass).setVisible(true);
+    private void quickOpen(QuickOpen.Mode mode, String text) {
+        if (mode == QuickOpen.Mode.CLASSES && workspace == null) return;
+        var classes = workspace == null ? List.<Workspace.ClassItem>of() : visited.stream().flatMap(name -> workspace.classItem(name).stream()).toList();
+        var recent = settings.recent().stream().filter(path -> workspace == null || !path.equals(workspace.input())).toList();
+        var box = new QuickOpen(this, mode, new QuickOpen.Contents(workspace, commands(), recent, classes, members()), this::run);
+        if (!text.isEmpty()) box.type(text);
+        box.setVisible(true);
+    }
+
+    private void run(QuickOpen.Entry entry) {
+        switch (entry) {
+            case QuickOpen.ClassEntry(var item) -> openClass(item);
+            case QuickOpen.Command command -> command.run().run();
+            case QuickOpen.Recent(var path) -> openPath(path);
+            case QuickOpen.Member member -> {
+                if (!(tabs.getSelectedComponent() instanceof CodeTab tab) || tab.classItem() == null) return;
+                remember();
+                tab.goToMember(member.name(), member.descriptor());
+                tab.focusEditor();
+            }
+        }
+    }
+
+    /** Everything the menus can do right now, by the names the menus use. */
+    List<QuickOpen.Command> commands() {
+        var found = new ArrayList<QuickOpen.Command>();
+        for (int i = 0; i < getJMenuBar().getMenuCount(); i++) commands(getJMenuBar().getMenu(i), "", found);
+        return found;
+    }
+
+    private void commands(JMenu menu, String prefix, List<QuickOpen.Command> found) {
+        for (var child : menu.getMenuComponents()) {
+            if (child == recentMenu || !(child instanceof JMenuItem item) || !item.isEnabled()) continue;
+            if (item instanceof JMenu inner) { commands(inner, inner.getText() + ": ", found); continue; }
+            if (item.getAction() == commandList || item.getAction() == quickOpen) continue;
+            var key = item.getAccelerator();
+            found.add(new QuickOpen.Command(prefix + item.getText().replace("…", ""), key == null ? "" : Ui.keyText(key), item.getIcon(), () -> item.doClick(0)));
+        }
+    }
+
+    /** The fields and methods written in the class of the tab in front. */
+    private List<QuickOpen.Member> members() {
+        if (!(tabs.getSelectedComponent() instanceof CodeTab tab) || tab.classItem() == null) return List.of();
+        var item = tab.classItem();
+        var found = new ArrayList<QuickOpen.Member>();
+        final int synthetic = 0x1000;
+        for (var method : item.info().methods())
+            if ((method.access() & synthetic) == 0) found.add(new QuickOpen.Member(method.name(), method.descriptor(), Descriptors.pretty(item.name(), method.name() + method.descriptor())));
+        for (var field : item.info().fields())
+            if ((field.access() & synthetic) == 0) found.add(new QuickOpen.Member(field.name(), field.descriptor(), Ui.visible(field.name())));
+        return found;
     }
 
     private void searchCode() {
@@ -595,12 +755,12 @@ final class MainWindow extends JFrame {
         return focus instanceof javax.swing.text.JTextComponent text && SwingUtilities.isDescendingFrom(text, tab) ? text.getSelectedText() : null;
     }
 
-    private void copyName() {
-        if (tabs.getSelectedComponent() instanceof CodeTab tab && tab.classItem() != null) {
-            var name = tab.classItem().name().replace('/', '.');
-            Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new StringSelection(name), null);
-            status(Text.t("status.copied", Ui.visible(name)));
-        }
+    private void copyName() { if (tabs.getSelectedComponent() instanceof CodeTab tab && tab.classItem() != null) copyName(tab.classItem()); }
+
+    private void copyName(Workspace.ClassItem item) {
+        var name = item.name().replace('/', '.');
+        Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new StringSelection(name), null);
+        status(Text.t("status.copied", Ui.visible(name)));
     }
 
     // ----- usages (Phase G6) ------------------------------------------------------------------------------------------
@@ -747,12 +907,11 @@ final class MainWindow extends JFrame {
         var item = workspace.classItem(tree);
         if (item.isEmpty()) { status(Text.t("usages.notInTree", Ui.visible(tree.replace('/', '.')))); return; }
         remember();
-        var tab = show(item.get());
+        var tab = show(item.get(), true);
         tab.select(workspace.source(tree, ResultIndex.SELECTION).isPresent() ? ResultIndex.SELECTION : CodeTab.BYTECODE);
         var index = built.index();
         tab.reveal((view, text) -> CodeTab.BYTECODE.equals(view) ? UsageLocator.bytecode(text, site, names) : UsageLocator.source(text, site, index));
         tab.focusEditor();
-        explorer.reveal(tree);
     }
 
     // ----- export ------------------------------------------------------------------------------------------------
@@ -793,9 +952,7 @@ final class MainWindow extends JFrame {
 
     private void offerFolder(String text, Path folder) {
         status(text);
-        Object[] options = {Text.t("export.openFolder"), Text.t("dialog.close")};
-        int answer = JOptionPane.showOptionDialog(this, text, Text.t("export.title"), JOptionPane.DEFAULT_OPTION, JOptionPane.INFORMATION_MESSAGE, null, options, options[0]);
-        if (answer == 0) Ui.open(this, folder);
+        Toast.show(this, text, Text.t("export.openFolder"), () -> Ui.open(this, folder));
     }
 
     interface Work<T> { T run() throws Exception; }
@@ -816,24 +973,36 @@ final class MainWindow extends JFrame {
     // ----- settings, view, help ----------------------------------------------------------------------------------
 
     private void editSettings() {
-        var themeBefore = settings.theme();
         var languageBefore = settings.language();
-        int fontBefore = settings.fontSize();
         if (!SettingsDialog.edit(this, settings)) return;
-        saveSettings();
-        if (settings.theme() != themeBefore) applyTheme(settings.theme());
-        if (settings.fontSize() != fontBefore) applyLook();
+        applyAppearance();
+        applyPanels();
+        explorer.applySettings();
+        memory.setVisible(settings.showMemory());
+        refreshMemory();
+        wrapItem.setSelected(settings.wordWrap());
+        while (tabs.getTabCount() > settings.maxTabs()) close(tabs.getComponentAt(0) instanceof OverviewPanel ? 1 : 0);
         if (settings.language() != languageBefore) Ui.info(this, Text.t("settings.title"), Text.t("settings.restart"));
         status(Text.t("status.settingsSaved"));
     }
 
     void applyTheme(GuiSettings.ThemeChoice choice) {
         settings.theme(choice);
+        applyAppearance();
+    }
+
+    /** Shows the look the settings ask for; following the system asks Windows first, off the event thread. */
+    private void applyAppearance() {
         saveSettings();
-        Theme.switchTo(choice);
+        if (settings.theme() != GuiSettings.ThemeChoice.SYSTEM) { applyAppearance(Theme.look(settings)); return; }
+        Thread.ofVirtual().start(() -> { var look = Theme.look(settings); SwingUtilities.invokeLater(() -> applyAppearance(look)); });
+    }
+
+    private void applyAppearance(Theme.Look look) {
+        Theme.apply(look);
         toggleTheme.putValue(Action.SMALL_ICON, Icons.of(Theme.dark() ? Icons.Glyph.SUN : Icons.Glyph.MOON));
+        themeItems.forEach((value, item) -> item.setSelected(value == settings.theme()));
         applyLook();
-        themeItems.forEach((value, item) -> item.setSelected(value == choice));
     }
     private final Map<GuiSettings.ThemeChoice,JRadioButtonMenuItem> themeItems = new EnumMap<>(GuiSettings.ThemeChoice.class);
 
@@ -844,6 +1013,7 @@ final class MainWindow extends JFrame {
         }
         explorer.refresh();
         activity.applyLook();
+        search.applyLook();
         welcome.refresh();
         if (workspace != null) inspector.show(workspace, explorer.selected());
         statusDot.set(running != null ? Theme.ACCENT : resultColor());
@@ -853,21 +1023,58 @@ final class MainWindow extends JFrame {
     private void zoom(int delta) {
         settings.fontSize(settings.fontSize() + delta);
         saveSettings();
-        applyLook();
+        for (int i = 0; i < tabs.getTabCount(); i++) {
+            if (tabs.getComponentAt(i) instanceof CodeTab tab) tab.applyLook();
+            if (tabs.getComponentAt(i) instanceof CompareTab compareTab) compareTab.applyLook();
+        }
         status(Text.t("status.fontSize", settings.fontSize()));
     }
 
+    /** Shows or hides the three side panels, each at the size it had. */
     private void applyPanels() {
-        inspector.setVisible(settings.showInspector());
-        bottom.setVisible(settings.showActivity());
-        if (settings.showInspector()) SwingUtilities.invokeLater(() -> inner.setDividerLocation(inner.getWidth() - 300));
-        if (settings.showActivity()) SwingUtilities.invokeLater(() -> vertical.setDividerLocation(vertical.getHeight() - 236));
-        inner.revalidate();
-        vertical.revalidate();
+        rememberPanelSizes();
+        explorer.setVisible(settings.showExplorer() && !focusMode);
+        inspector.setVisible(settings.showInspector() && !focusMode);
+        bottom.setVisible(bottomShown && !focusMode);
+        refreshPanelItems();
+        for (var split : List.of(outer, inner, vertical)) split.revalidate();
+        SwingUtilities.invokeLater(() -> {
+            if (outer.getWidth() == 0) return;
+            outer.setDividerLocation(settings.explorerWidth());
+            outer.validate();
+            if (inspector.isVisible()) inner.setDividerLocation(inner.getWidth() - inner.getDividerSize() - settings.inspectorWidth());
+            inner.validate();
+            if (bottom.isVisible()) vertical.setDividerLocation(vertical.getHeight() - vertical.getDividerSize() - settings.bottomHeight());
+            placed = true;
+        });
     }
 
+    private void rememberPanelSizes() {
+        if (!placed || !outer.isShowing()) return;
+        if (explorer.isVisible()) settings.explorerWidth(explorer.getWidth());
+        if (inspector.isVisible()) settings.inspectorWidth(inspector.getWidth());
+        if (bottom.isVisible()) settings.bottomHeight(bottom.getHeight());
+    }
+
+    private void refreshPanelItems() {
+        explorerItem.setSelected(settings.showExplorer());
+        inspectorItem.setSelected(settings.showInspector());
+        bottomItem.setSelected(bottomShown);
+        focusItem.setSelected(focusMode);
+    }
+
+    /** The user's own choice about the bottom panel, kept for the next start. */
+    private void showBottom(boolean shown) {
+        bottomShown = shown;
+        bottomForRun = false;
+        settings.showActivity(shown);
+        saveSettings();
+        applyPanels();
+    }
+
+    /** Opens the bottom panel on {@code panel} because it has something to show now. */
     private void showBottom(Component panel) {
-        if (!settings.showActivity()) { settings.showActivity(true); bottomItem.setSelected(true); applyPanels(); }
+        if (!bottomShown || focusMode) { bottomShown = true; focusMode = false; applyPanels(); }
         bottom.setSelectedComponent(panel);
     }
 
@@ -877,16 +1084,17 @@ final class MainWindow extends JFrame {
         Object[][][] groups = {
             {{"menu.file"}, {"ctrl O", "action.open"}, {"ctrl shift O", "action.openResult"}, {"ctrl E", "action.exportProject"}, {"ctrl COMMA", "action.settings"}},
             {{"menu.decompile"}, {"F5", "action.decompile"}, {"shift F5", "action.decompileOptions"}, {"ctrl shift F5", "action.cancel"}},
-            {{"menu.navigate"}, {"ctrl N", "action.goToClass"}, {"ctrl shift F", "action.search"}, {"alt F7", "action.findUsages"},
+            {{"menu.navigate"}, {"ctrl K", "action.quickOpen"}, {"ctrl shift P", "action.commands"}, {"ctrl N", "action.goToClass"}, {"ctrl F12", "action.goToMember"}, {"ctrl shift F", "action.search"}, {"alt F7", "action.findUsages"},
                 {"ctrl alt H", "action.callHierarchy"}, {"ctrl+" + click, "shortcuts.openReferenced"}, {"alt LEFT", "action.back"},
                 {"alt RIGHT", "action.forward"}, {"ctrl D", "action.compare"}, {"ctrl shift H", "action.overview"}},
             {{"shortcuts.editor"}, {"ctrl F", "action.find"}, {"F3", "find.next"}, {"shift F3", "find.previous"}, {"ctrl G", "code.goToLine.title"},
-                {"ctrl W", "action.closeTab"}, {"ctrl EQUALS", "action.zoomIn"}, {"ctrl MINUS", "action.zoomOut"}}};
+                {"ctrl W", "action.closeTab"}, {"ctrl shift T", "action.reopenTab"}, {"alt Z", "view.wordWrap"}, {"ctrl EQUALS", "action.zoomIn"}, {"ctrl MINUS", "action.zoomOut"}},
+            {{"menu.view"}, {"alt 1", "view.explorer"}, {"alt 2", "view.inspector"}, {"alt 3", "view.bottom"}, {"F11", "view.focus"}}};
         var columns = new JPanel(new GridLayout(1, 2, 28, 0));
         var left = new JPanel(); left.setLayout(new BoxLayout(left, BoxLayout.Y_AXIS));
         var right = new JPanel(); right.setLayout(new BoxLayout(right, BoxLayout.Y_AXIS));
         for (int g = 0; g < groups.length; g++) {
-            var column = g == 2 ? right : left;
+            var column = g == 2 || g == 4 ? right : left;
             var group = groups[g];
             var title = Ui.caption(Text.t((String) group[0][0]));
             title.setAlignmentX(LEFT_ALIGNMENT);
@@ -953,33 +1161,43 @@ final class MainWindow extends JFrame {
     }
 
     private void shutdown() {
+        rememberPanelSizes();
+        settings.maximized((getExtendedState() & MAXIMIZED_BOTH) == MAXIMIZED_BOTH);
+        if (normalBounds != null) settings.window(normalBounds);
+        rememberSession();
         saveSettings();
         dispose();
         System.exit(0);
     }
 
+    /** What is open now, for the "reopen on start" setting. */
+    void rememberSession() {
+        var classes = new ArrayList<String>();
+        for (int i = 0; i < tabs.getTabCount(); i++)
+            if (tabs.getComponentAt(i) instanceof CodeTab tab && tab.classItem() != null && tab != preview) classes.add(tab.classItem().name());
+        settings.session(workspace == null ? null : result() != null ? result().output() : workspace.input(), classes);
+    }
+
     // ----- chrome --------------------------------------------------------------------------------------------------
 
     /**
-     * Phase G8: one command bar in four groups: open, history, decompile (the main action, with its options attached), and
-     * find. Cancel only shows while a decompile runs; export, the theme switch and the settings sit on the right.
+     * One command bar: open, history and decompile (the main action, with its options attached) on the left, the box that
+     * finds classes and commands in the middle, and code search, compare, export, theme and settings on the right.
      */
     private JComponent toolbar() {
         var bar = new JToolBar();
         bar.setFloatable(false);
         bar.setBorder(BorderFactory.createCompoundBorder(Ui.bottomLine(), Ui.padding(5, 8, 5, 8)));
         var openButton = Ui.toolButton(open);
+        openButton.setText(Text.t("toolbar.open"));
         bar.add(openButton);
-        bar.add(iconOnly(openResult));
-        bar.add(divider());
         bar.add(iconOnly(back));
         bar.add(iconOnly(forward));
-        bar.add(divider());
+        bar.add(Box.createHorizontalStrut(8));
         var options = new JPopupMenu();
         options.add(decompileOptions);
         options.add(decompile).setIcon(Icons.of(Icons.Glyph.PLAY, 14));
-        var run = new Ui.SplitButton(decompile, options);
-        bar.add(run);
+        bar.add(new Ui.SplitButton(decompile, options));
         bar.add(Box.createHorizontalStrut(6));
         cancelButton = new JButton(cancel);
         cancelButton.putClientProperty(FlatClientProperties.BUTTON_TYPE, FlatClientProperties.BUTTON_TYPE_TOOLBAR_BUTTON);
@@ -989,16 +1207,41 @@ final class MainWindow extends JFrame {
         cancelButton.setFocusable(false);
         cancelButton.setVisible(false);
         bar.add(cancelButton);
-        bar.add(divider());
-        bar.add(iconOnly(goToClass));
+        bar.add(Box.createHorizontalGlue());
+        bar.add(searchBox());
+        bar.add(Box.createHorizontalGlue());
         bar.add(iconOnly(searchCode));
         bar.add(iconOnly(compare));
-        bar.add(Box.createHorizontalGlue());
-        bar.add(Ui.toolButton(exportProject));
+        bar.add(iconOnly(exportProject));
         bar.add(divider());
         bar.add(iconOnly(toggleTheme));
         bar.add(iconOnly(settingsAction));
         return bar;
+    }
+
+    /** Looks like a search field and opens the quick-open box. */
+    private JComponent searchBox() {
+        var box = new JButton(quickOpen) {
+            @Override public Dimension getPreferredSize() { return new Dimension(400, Math.max(28, getFontMetrics(getFont()).getHeight() + 10)); }
+        };
+        box.setText(Text.t("toolbar.search"));
+        box.setIcon(Icons.of(Icons.Glyph.SEARCH, 14, Theme.secondary()));
+        box.setHorizontalAlignment(SwingConstants.LEFT);
+        box.setIconTextGap(8);
+        box.setFocusable(false);
+        box.putClientProperty(FlatClientProperties.STYLE, "background: $TextField.background; hoverBackground: $ClassRevive.hoverBackground; "
+            + "foreground: $ClassRevive.mutedForeground; borderColor: $Component.borderColor; margin: 2,10,2,8");
+        box.setLayout(new BorderLayout());
+        var keys = Ui.faint(Ui.shortcut("ctrl K"));
+        box.add(keys, BorderLayout.EAST);
+        // Straight in a toolbar it would be drawn as a toolbar button, without its outline.
+        var holder = new JPanel(new BorderLayout()) {
+            @Override public Dimension getMaximumSize() { return getPreferredSize(); }
+            @Override public Dimension getMinimumSize() { return new Dimension(180, getPreferredSize().height); }
+        };
+        holder.setOpaque(false);
+        holder.add(box, BorderLayout.CENTER);
+        return holder;
     }
 
     /** A short vertical hairline between toolbar groups. */
@@ -1028,16 +1271,25 @@ final class MainWindow extends JFrame {
         file.add(exportProject); file.add(exportSources); file.add(openReport); file.add(openFolder); file.addSeparator();
         file.add(closeWorkspace); file.add(exit);
         var edit = new JMenu(Text.t("menu.edit"));
-        edit.add(find); edit.add(copyName);
+        edit.add(find); edit.add(copyName); edit.addSeparator(); edit.add(settingsAction);
         var navigate = new JMenu(Text.t("menu.navigate"));
-        navigate.add(goToClass); navigate.add(searchCode); navigate.add(findUsages); navigate.add(callHierarchy); navigate.add(compare); navigate.add(overview); navigate.addSeparator();
-        navigate.add(back); navigate.add(forward); navigate.addSeparator(); navigate.add(closeTab);
+        navigate.add(quickOpen); navigate.add(commandList); navigate.addSeparator();
+        navigate.add(goToClass); navigate.add(goToMember); navigate.add(searchCode); navigate.add(findUsages); navigate.add(callHierarchy); navigate.add(compare); navigate.add(overview); navigate.addSeparator();
+        navigate.add(back); navigate.add(forward); navigate.addSeparator(); navigate.add(closeTab); navigate.add(reopenTab);
         var run = new JMenu(Text.t("menu.decompile"));
         run.add(decompile).setIcon(Icons.of(Icons.Glyph.PLAY)); run.add(decompileOptions); run.add(cancel);
         var view = new JMenu(Text.t("menu.view"));
-        inspectorItem.setAction(Ui.action(Text.t("view.inspector"), null, Ui.key("alt 2"), () -> { settings.showInspector(inspectorItem.isSelected()); saveSettings(); applyPanels(); }));
-        bottomItem.setAction(Ui.action(Text.t("view.bottom"), null, Ui.key("alt 3"), () -> { settings.showActivity(bottomItem.isSelected()); saveSettings(); applyPanels(); }));
-        view.add(inspectorItem); view.add(bottomItem); view.addSeparator();
+        toggle(explorerItem, "view.explorer", "alt 1", () -> { settings.showExplorer(explorerItem.isSelected()); focusMode = false; saveSettings(); applyPanels(); });
+        toggle(inspectorItem, "view.inspector", "alt 2", () -> { settings.showInspector(inspectorItem.isSelected()); focusMode = false; saveSettings(); applyPanels(); });
+        toggle(bottomItem, "view.bottom", "alt 3", () -> { focusMode = false; showBottom(bottomItem.isSelected()); });
+        toggle(focusItem, "view.focus", "F11", () -> { focusMode = focusItem.isSelected(); applyPanels(); });
+        toggle(wrapItem, "view.wordWrap", "alt Z", () -> {
+            settings.wordWrap(wrapItem.isSelected());
+            saveSettings();
+            for (int i = 0; i < tabs.getTabCount(); i++) if (tabs.getComponentAt(i) instanceof CodeTab tab) tab.applyLook();
+        });
+        wrapItem.setSelected(settings.wordWrap());
+        view.add(explorerItem); view.add(inspectorItem); view.add(bottomItem); view.add(focusItem); view.addSeparator(); view.add(wrapItem);
         var theme = new JMenu(Text.t("settings.theme"));
         var group = new ButtonGroup();
         for (var choice : GuiSettings.ThemeChoice.values()) {
@@ -1048,22 +1300,24 @@ final class MainWindow extends JFrame {
             theme.add(item);
         }
         view.add(theme); view.add(zoomIn); view.add(zoomOut);
-        var tools = new JMenu(Text.t("menu.tools"));
-        tools.add(settingsAction);
         var help = new JMenu(Text.t("menu.help"));
         help.add(shortcuts);
         Path guide = ClassReviveApp.installedDoc("guia-iniciante.md");
         if (guide != null) help.add(Ui.action(Text.t("action.guide"), null, null, () -> Ui.open(this, guide)));
         help.addSeparator();
         help.add(about);
-        for (var menu : List.of(file, edit, navigate, run, view, tools, help)) bar.add(menu);
+        for (var menu : List.of(file, edit, navigate, run, view, help)) bar.add(menu);
         return bar;
+    }
+
+    private static void toggle(JCheckBoxMenuItem item, String text, String key, Runnable run) {
+        item.setAction(Ui.action(Text.t(text), null, Ui.key(key), run));
     }
 
     /** Phase G8: a state dot and the message on the left; activity, memory and the caret position on the right. */
     private JComponent statusBar() {
         var bar = new JPanel(new BorderLayout(Ui.GAP, 0)) {
-            @Override public void updateUI() { super.updateUI(); setBackground(Theme.palette().chrome()); }
+            @Override public void updateUI() { super.updateUI(); setBackground(Theme.chrome()); }
         };
         bar.setBorder(BorderFactory.createCompoundBorder(Ui.topLine(), Ui.padding(4, 10, 4, 12)));
         var left = new JPanel(new BorderLayout(8, 0));
@@ -1084,6 +1338,7 @@ final class MainWindow extends JFrame {
     }
 
     private void refreshMemory() {
+        if (!settings.showMemory()) return;
         var runtime = Runtime.getRuntime();
         long used = (runtime.totalMemory() - runtime.freeMemory()) / (1024 * 1024);
         long max = runtime.maxMemory() / (1024 * 1024);
@@ -1119,6 +1374,7 @@ final class MainWindow extends JFrame {
         if (index < 0) return;
         tabs.setSelectedIndex(index);
         var menu = new JPopupMenu();
+        if (tabs.getComponentAt(index) == preview) menu.add(Ui.action(Text.t("action.keepTab"), null, null, () -> keep(tabs.getComponentAt(index))));
         menu.add(closeTab);
         menu.add(closeOthers);
         menu.add(closeAll);
@@ -1129,7 +1385,7 @@ final class MainWindow extends JFrame {
     /** Closes every tab except the one at {@code keep} (all of them when -1). */
     private void closeTabs(int keep) {
         var kept = keep >= 0 && keep < tabs.getTabCount() ? tabs.getComponentAt(keep) : null;
-        for (int i = tabs.getTabCount() - 1; i >= 0; i--) if (tabs.getComponentAt(i) != kept) tabs.removeTabAt(i);
+        for (int i = tabs.getTabCount() - 1; i >= 0; i--) if (tabs.getComponentAt(i) != kept) close(i);
     }
 
     /** Phase G8: what the editor area shows with no tab open: how to open a class, with the shortcuts as key caps. */
@@ -1154,7 +1410,7 @@ final class MainWindow extends JFrame {
         column.add(Box.createVerticalStrut(18));
         var keys = new JPanel(new GridBagLayout());
         keys.setOpaque(false);
-        String[][] rows = {{"ctrl N", "action.goToClass"}, {"ctrl shift F", "action.search"}, {"F5", "action.decompile"}, {"F1", "action.shortcuts"}};
+        String[][] rows = {{"ctrl K", "action.quickOpen"}, {"ctrl shift F", "action.search"}, {"F5", "action.decompile"}, {"F1", "action.shortcuts"}};
         var at = new GridBagConstraints();
         at.insets = new Insets(3, 6, 3, 6);
         for (int i = 0; i < rows.length; i++) {
@@ -1172,7 +1428,7 @@ final class MainWindow extends JFrame {
     private void refreshRecent() {
         recentMenu.removeAll();
         for (Path path : settings.recent()) {
-            var item = new JMenuItem(Ui.visible(String.valueOf(path.getFileName())), Icons.of(Files.isDirectory(path) ? Icons.Glyph.FOLDER_RESULT : Icons.Glyph.RESOURCE, 14));
+            var item = new JMenuItem(Ui.visible(String.valueOf(path.getFileName())), Icons.of(Icons.Glyph.RESOURCE, 14));
             item.setToolTipText(path.toString());
             item.addActionListener(e -> openPath(path));
             recentMenu.add(item);
@@ -1192,6 +1448,8 @@ final class MainWindow extends JFrame {
         open.setEnabled(idle);
         openResult.setEnabled(idle);
         closeWorkspace.setEnabled(workspace != null && idle);
+        goToMember.setEnabled(workspace != null);
+        reopenTab.setEnabled(workspace != null);
         refreshHistory();
     }
 

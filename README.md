@@ -90,7 +90,7 @@ Every rewritten class is checked by the JVM verifier without being initialized. 
 
 | Area | What you get |
 |---|---|
-| Desktop application | Class explorer with a trust filter, live progress, per-method marks, side-by-side engine comparison, find usages, call hierarchy, search, dark and light themes, English and Portuguese ([guide](docs/getting-started.md#4-the-desktop-application)) |
+| Desktop application | One box that finds classes, commands and members, class explorer with a trust filter, live progress, per-method marks, side-by-side engine comparison, find usages, call hierarchy, search as you type, four themes, English and Portuguese ([guide](docs/getting-started.md#4-the-desktop-application)) |
 | Better than one engine | Files and methods from different engines combined, compiler errors repaired inside method bodies, each change kept only when the evidence improves ([how](ARCHITECTURE.md#selection-and-composition)) |
 | Missing libraries | Pass your own with `--classpath`; otherwise stand-ins are inferred and the result says so ([limits](docs/cli-reference.md#selection-evidence-and-limits)) |
 | Diagnostics | Reflection, class loading and crypto clues, compiler fingerprint, known libraries, optional Ghidra triage of native code ([diagnose](docs/cli-reference.md#diagnose)) |

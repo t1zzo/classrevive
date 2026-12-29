@@ -63,9 +63,9 @@ With a JDK 21 and a checkout of the repository, run `./gradlew :cli:installDist`
 
 Start `bin/classrevive-gui` (on Windows, double-click `bin\classrevive-gui.bat`).
 
-1. **Open a file.** Use **Open a Java program** on the start screen (or **Open file…**), or drop a `.jar`, `.class`, `.apk` or `.exe` anywhere on the window. The explorer on the left lists packages, classes and resources right away; you can read any class's bytecode before decompiling.
+1. **Open a file.** Use **Open a Java program** on the start screen (or **Open file…**), or drop a `.jar`, `.class`, `.apk` or `.exe` anywhere on the window. **Open a folder** takes a folder of `.class` files, such as a build's `classes`, or a result ClassRevive wrote before. The explorer on the left lists packages, classes and resources right away; you can read any class's bytecode before decompiling.
 2. **Decompile.** Press **F5** (or the orange **Decompile** button). The activity panel at the bottom shows each step live, and the red **Cancel** button that appears in the toolbar stops it. The arrow next to **Decompile** (or Shift+F5) opens **Decompile with options…**, where you pick *Fast*, *Complete* or your own engines, the time limit and the libraries the program needs; the defaults are fine to start with.
-3. **Read the result.** Click a class. Its selected source opens with highlighting, line numbers and folding. The buttons above the editor (**Selected**, **CFR**, **Vineflower**, **Procyon**, **JADX**, **Bytecode**) switch to any single engine's version or to the bytecode.
+3. **Read the result.** Click a class to preview it; a double click keeps its tab open. Its selected source opens with highlighting, line numbers and folding. The buttons above the editor (**Selected**, **CFR**, **Vineflower**, **Procyon**, **JADX**, **Bytecode**) switch to any single engine's version or to the bytecode.
 
 ![The overview tab after decompiling Gson: whether the result compiles, how many signatures matched, how many classes are exact, and the language and compiler the bytecode points to](images/desktop-overview-dark.png)
 
@@ -83,17 +83,21 @@ Useful keys:
 |---|---|
 | F1 | All keyboard shortcuts |
 | F5 | Decompile |
-| Ctrl+N | Go to a class by name |
-| Ctrl+F / Ctrl+Shift+F | Find in the current file / search all code |
+| Ctrl+K | Find anything: a class, a command or a recent file (`>` for commands only, `@` for the fields and methods of the open class) |
+| Ctrl+N / Ctrl+F12 | Go to a class by name / to a field or method of the open class |
+| Ctrl+F / Ctrl+Shift+F | Find in the current file / search all code, with whole words and regular expressions |
+| Ctrl+Shift+T | Reopen the tab just closed |
+| F11, Alt+1 / Alt+2 / Alt+3 | Show only the code, show or hide the explorer, the inspector and the bottom panel |
+| Alt+Z | Wrap long lines |
 | Ctrl+click, Alt+Left / Alt+Right | Open the class under the mouse, go back and forward |
 | Ctrl+D | Compare two engines side by side |
 | Alt+F7 | Find usages of the class, method or field under the caret |
 | Ctrl+Alt+H | Call hierarchy of a method |
-| Ctrl+, | Settings: theme (dark or light), language (English or Portuguese), font size, default engines, time limit, results folder |
+| Ctrl+, | Settings: themes, accent color, text size, spacing, language, code font and editor options, tabs, package layout, default engines, automatic reversal, what opens on start, results folder |
 
 ![Two engines' versions of the same Gson class side by side in the comparison view](images/desktop-compare-light.png)
 
-Each decompile writes a new folder under the results folder (by default `%APPDATA%\ClassRevive\workspaces` on Windows), with the same layout as the command line below. **Open result…** reopens any such folder, and **Export project…** saves the sources as an IDE project or a zip.
+Each decompile writes a new folder under the results folder (by default `%APPDATA%\ClassRevive\workspaces` on Windows), with the same layout as the command line below. **Open folder…** reopens any such folder, and **Export project…** saves the sources as an IDE project or a zip.
 
 ## 5. The command line
 

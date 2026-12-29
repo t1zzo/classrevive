@@ -314,19 +314,24 @@ final class OverviewPanel extends JPanel {
             var name = Ui.styled(Text.t("level." + level.name()), "semibold");
             name.setIcon(Icons.dot(Theme.level(level), 12));
             name.setIconTextGap(8);
-            name.setPreferredSize(new Dimension(150, name.getPreferredSize().height));
+            name.setPreferredSize(new Dimension(120, name.getPreferredSize().height));
             add(name, at);
             at.gridx = 1;
             var number = Ui.styled(String.valueOf(count), "semibold");
             number.setHorizontalAlignment(SwingConstants.RIGHT);
-            number.setPreferredSize(new Dimension(48, number.getPreferredSize().height));
+            number.setPreferredSize(new Dimension(40, number.getPreferredSize().height));
             add(number, at);
             at.gridx = 2;
             var share = Ui.faint(count == 0 ? "" : percent(count, total));
-            share.setPreferredSize(new Dimension(56, share.getPreferredSize().height));
+            share.setPreferredSize(new Dimension(48, share.getPreferredSize().height));
             add(share, at);
             at.gridx = 3; at.weightx = 1; at.fill = GridBagConstraints.HORIZONTAL;
-            add(Ui.muted(Text.t("level." + level.name() + ".meaning")), at);
+            var meaning = Ui.muted(Text.t("level." + level.name() + ".meaning"));
+            // Short of space only the explanation is cut: the columns before it line up in every row.
+            for (var column : List.of(name, number, share)) column.setMinimumSize(column.getPreferredSize());
+            meaning.setMinimumSize(new Dimension(0, meaning.getPreferredSize().height));
+            meaning.setToolTipText(meaning.getText());
+            add(meaning, at);
             if (count > 0) {
                 setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
                 setToolTipText(Text.t("overview.showLevel", Text.t("level." + level.name())));

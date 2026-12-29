@@ -61,6 +61,51 @@ class SettingsAndToolsTest {
         assertTrue(SourceSearch.search(directory.resolve("missing"), "value", false, 100, () -> false).isEmpty());
     }
 
+    @Test void searchKnowsWholeWordsAndExpressions() throws Exception {
+        Path root = Files.createDirectories(directory.resolve("sources/a"));
+        Files.writeString(root.resolve("B.java"), "class B {\n  int value1 = 1;\n  int value = 22;\n}\n");
+        Files.writeString(root.resolve("C.java"), "class C { int other; }\n");
+        Path sources = directory.resolve("sources");
+        assertEquals(List.of(3), lines(sources, new SourceSearch.Query("VALUE", false, true, false)), "value1 is another word");
+        assertEquals(List.of(2, 3), lines(sources, new SourceSearch.Query("value\\d* = \\d+", true, false, true)));
+        var hit = SourceSearch.search(sources, new SourceSearch.Query("2+;", true, false, true), 10, () -> false).getFirst();
+        assertEquals("22;", hit.text().substring(hit.from(), hit.to()), "the match itself is marked");
+        assertThrows(java.util.regex.PatternSyntaxException.class, () -> SourceSearch.search(sources, new SourceSearch.Query("(", true, false, true), 10, () -> false));
+        // An expression that would take ages on one line stops when the search does.
+        Files.writeString(root.resolve("Long.java"), "a".repeat(5000) + "!\n");
+        long end = System.nanoTime() + 300_000_000L;
+        assertTimeoutPreemptively(java.time.Duration.ofSeconds(20), () -> SourceSearch.search(sources, new SourceSearch.Query("(a|aa)+$", true, false, true), 10, () -> System.nanoTime() > end));
+    }
+
+    private static List<Integer> lines(Path sources, SourceSearch.Query query) throws IOException {
+        return SourceSearch.search(sources, query, 100, () -> false).stream().map(SourceSearch.Hit::line).toList();
+    }
+
+    @Test void windowAndSessionSurviveTheFileAndNonsenseDoesNot() throws Exception {
+        Path file = directory.resolve("settings.properties");
+        var settings = GuiSettings.load(file);
+        settings.window(new java.awt.Rectangle(10, 20, 1200, 800));
+        settings.explorerWidth(333);
+        settings.accent(GuiSettings.Accent.VIOLET);
+        settings.codeFont("Some Font");
+        settings.session(directory.resolve("app.jar"), List.of("a/B", "a/C"));
+        settings.save();
+        var loaded = GuiSettings.load(file);
+        assertEquals(new java.awt.Rectangle(10, 20, 1200, 800), loaded.window());
+        assertEquals(333, loaded.explorerWidth());
+        assertEquals(GuiSettings.Accent.VIOLET, loaded.accent());
+        assertEquals("Some Font", loaded.codeFont());
+        assertEquals(directory.resolve("app.jar"), loaded.sessionPath());
+        assertEquals(List.of("a/B", "a/C"), loaded.sessionTabs());
+        Files.writeString(file, "window.bounds=1,2,x\nwindow.explorerWidth=-5\ntabs.max=0\ntheme.accent=BEIGE\n");
+        var damaged = GuiSettings.load(file);
+        var fresh = GuiSettings.defaults(damaged);
+        assertNull(damaged.window());
+        assertEquals(fresh.explorerWidth(), damaged.explorerWidth());
+        assertEquals(fresh.maxTabs(), damaged.maxTabs());
+        assertEquals(fresh.accent(), damaged.accent());
+    }
+
     @Test void exportCopiesIntoANewFolderAndZipsWithoutOverwriting() throws Exception {
         Path source = Files.createDirectories(directory.resolve("project/src/main/java/a"));
         Files.writeString(source.resolve("B.java"), "class B {}");
@@ -96,8 +141,13 @@ class SettingsAndToolsTest {
             "engine.", Arrays.stream(dev.classrevive.engine.EngineResult.Status.values()).map(Enum::name).toList(),
             "stage.", Arrays.stream(dev.classrevive.pipeline.JobListener.Stage.values()).map(Enum::name).toList(),
             "theme.", Arrays.stream(GuiSettings.ThemeChoice.values()).map(Enum::name).toList(),
+            "accent.", Arrays.stream(GuiSettings.Accent.values()).map(Enum::name).toList(),
             "language.", Arrays.stream(GuiSettings.Language.values()).map(Enum::name).toList(),
             "profile.", Arrays.stream(GuiSettings.Profile.values()).map(Enum::name).toList());
+        for (var value : GuiSettings.TextSize.values()) used.add("textSize." + value.name());
+        for (var value : GuiSettings.Density.values()) used.add("density." + value.name());
+        for (var value : GuiSettings.Packages.values()) used.add("packages." + value.name());
+        for (String page : SettingsDialog.PAGES) used.add("settings.page." + page);
         families.forEach((prefix, names) -> names.forEach(name -> used.add(prefix + name)));
         for (String key : used) assertTrue(english.containsKey(key), "missing key " + key);
         for (var bundle : List.of(english, portuguese))

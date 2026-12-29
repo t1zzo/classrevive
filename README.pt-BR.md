@@ -92,7 +92,7 @@ Toda classe reescrita passa pelo verificador da JVM sem ser inicializada. As qua
 
 | Área | O que você tem |
 |---|---|
-| Aplicativo desktop | Explorador de classes com filtro de confiança, progresso ao vivo, marcas por método, comparação lado a lado entre descompiladores, usos, hierarquia de chamadas, busca, temas claro e escuro, português e inglês ([guia](docs/guia-iniciante.md#4-o-aplicativo-desktop)) |
+| Aplicativo desktop | Uma só caixa que encontra classes, comandos e membros, explorador de classes com filtro de confiança, progresso ao vivo, marcas por método, comparação lado a lado entre descompiladores, usos, hierarquia de chamadas, busca enquanto você digita, quatro temas, português e inglês ([guia](docs/guia-iniciante.md#4-o-aplicativo-desktop)) |
 | Melhor que um descompilador só | Arquivos e métodos de descompiladores diferentes combinados, erros de compilação corrigidos dentro dos métodos, cada mudança mantida só quando a evidência melhora ([como](ARCHITECTURE.md#selection-and-composition)) |
 | Bibliotecas que faltam | Passe as suas com `--classpath`; senão, substitutas são deduzidas e o resultado avisa ([limites](docs/cli-reference.md#selection-evidence-and-limits)) |
 | Diagnóstico | Pistas de reflexão, carga de classes e criptografia, impressão digital do compilador, bibliotecas conhecidas, triagem opcional de código nativo com o Ghidra ([diagnose](docs/cli-reference.md#diagnose)) |

@@ -50,7 +50,7 @@ final class WelcomePanel extends JPanel {
         var actions = new JPanel(new GridLayout(1, 2, 14, 0));
         actions.setOpaque(false);
         actions.add(actionCard(Icons.Glyph.OPEN, Text.t("welcome.openFile"), Text.t("welcome.openFile.note"), "ctrl O", openFile, true));
-        actions.add(actionCard(Icons.Glyph.FOLDER_RESULT, Text.t("welcome.openResult"), Text.t("welcome.openResult.note"), "ctrl shift O", openResult, false));
+        actions.add(actionCard(Icons.Glyph.FOLDER, Text.t("welcome.openResult"), Text.t("welcome.openResult.note"), "ctrl shift O", openResult, false));
         column.add(left(actions));
         column.add(Box.createVerticalStrut(12));
         column.add(left(drop));
@@ -186,19 +186,27 @@ final class WelcomePanel extends JPanel {
             super(new BorderLayout(10, 0));
             setOpaque(false);
             setBorder(Ui.padding(7, 10, 7, 10));
-            boolean folder = Files.isDirectory(path), missing = !Files.exists(path);
-            var icon = new JLabel(Icons.of(folder ? Icons.Glyph.FOLDER_RESULT : Icons.Glyph.RESOURCE, 16, missing ? Theme.muted() : null));
+            var icon = new JLabel(Icons.of(Icons.Glyph.RESOURCE, 16));
             add(icon, BorderLayout.WEST);
             var name = new JLabel(Ui.visible(path.getFileName() == null ? path.toString() : path.getFileName().toString()));
-            name.putClientProperty(FlatClientProperties.STYLE, missing ? "foreground: $ClassRevive.mutedForeground" : "font: $semibold.font");
+            name.putClientProperty(FlatClientProperties.STYLE, "font: $semibold.font");
             var where = Ui.muted(Ui.visible(shorten(path.getParent() == null ? "" : path.getParent().toString(), 70)));
             var text = new JPanel(new BorderLayout(10, 0));
             text.setOpaque(false);
             text.add(name, BorderLayout.WEST);
             text.add(where, BorderLayout.CENTER);
             add(text, BorderLayout.CENTER);
-            if (missing) add(Ui.softChip(Text.t("welcome.missing"), Theme.muted()), BorderLayout.EAST);
-            else if (folder) add(Ui.softChip(Text.t("welcome.result"), Theme.ACCENT), BorderLayout.EAST);
+            // Asking the disk can take seconds for a path on a network drive that is gone: the answer arrives later.
+            Thread.ofVirtual().start(() -> {
+                boolean missing = !Files.exists(path), folder = Files.isDirectory(path), result = Files.isRegularFile(path.resolve("report.json"));
+                if (missing || folder) SwingUtilities.invokeLater(() -> {
+                    if (folder) icon.setIcon(Icons.of(result ? Icons.Glyph.FOLDER_RESULT : Icons.Glyph.FOLDER, 16));
+                    if (missing) name.putClientProperty(FlatClientProperties.STYLE, "foreground: $ClassRevive.mutedForeground");
+                    if (missing || result) add(Ui.softChip(Text.t(missing ? "welcome.missing" : "welcome.result"), missing ? Theme.muted() : Theme.ACCENT), BorderLayout.EAST);
+                    revalidate();
+                    repaint();
+                });
+            });
             setToolTipText(path.toString());
             setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
             var mouse = new MouseAdapter() {
@@ -261,12 +269,12 @@ final class WelcomePanel extends JPanel {
         }
     }
 
-    /** A dashed drop zone; while a file is dragged over the window it fades to the accent. */
+    /** One quiet line saying files can be dropped; while one is dragged over the window it becomes a dashed accent zone. */
     private static final class DropZone extends JComponent {
         private double glow;
         private Timer fade;
 
-        DropZone() { setPreferredSize(new Dimension(COLUMN, 60)); setMaximumSize(new Dimension(Integer.MAX_VALUE, 60)); }
+        DropZone() { setPreferredSize(new Dimension(COLUMN, 44)); setMaximumSize(new Dimension(Integer.MAX_VALUE, 44)); }
 
         void highlight(boolean on) {
             double from = glow, to = on ? 1 : 0;
@@ -283,7 +291,7 @@ final class WelcomePanel extends JPanel {
                 g2.setColor(Theme.alpha(Theme.accentSoft(), (int) (255 * glow)));
                 g2.fillRoundRect(1, 1, getWidth() - 3, getHeight() - 3, 14, 14);
             }
-            g2.setColor(Theme.blend(Theme.lineStrong(), Theme.ACCENT, glow));
+            g2.setColor(Theme.alpha(Theme.ACCENT, (int) (255 * glow)));
             g2.setStroke(new BasicStroke(1.4f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND, 1f, new float[] {6f, 5f}, 0f));
             g2.drawRoundRect(1, 1, getWidth() - 3, getHeight() - 3, 14, 14);
             String text = Text.t(glow > 0.5 ? "welcome.dropNow" : "welcome.drop");

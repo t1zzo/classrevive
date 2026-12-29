@@ -92,7 +92,7 @@ Ogni classe riscritta è controllata dal verificatore della JVM senza essere ini
 
 | Area | Che cosa ottieni |
 |---|---|
-| Applicazione desktop | Esploratore di classi con filtro di affidabilità, avanzamento in tempo reale, segni per metodo, confronto affiancato tra motori, usi, gerarchia delle chiamate, ricerca, temi chiaro e scuro, inglese e portoghese ([guida](docs/getting-started.md#4-the-desktop-application)) |
+| Applicazione desktop | Un unico campo che trova classi, comandi e membri, esploratore di classi con filtro di affidabilità, avanzamento in tempo reale, segni per metodo, confronto affiancato tra motori, usi, gerarchia delle chiamate, ricerca mentre scrivi, quattro temi, inglese e portoghese ([guida](docs/getting-started.md#4-the-desktop-application)) |
 | Meglio di un solo motore | File e metodi di motori diversi combinati, errori di compilazione corretti dentro i metodi, ogni modifica tenuta solo se le prove migliorano ([come](ARCHITECTURE.md#selection-and-composition)) |
 | Librerie mancanti | Passa le tue con `--classpath`; altrimenti vengono dedotte delle sostitute e il risultato lo dice ([limiti](docs/cli-reference.md#selection-evidence-and-limits)) |
 | Diagnostica | Indizi di riflessione, caricamento di classi e crittografia, impronta del compilatore, librerie note, analisi facoltativa del codice nativo con Ghidra ([diagnose](docs/cli-reference.md#diagnose)) |

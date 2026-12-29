@@ -16,14 +16,14 @@ final class Ui {
     static final int GAP = 8, PAD = 12;
     static final boolean MAC = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).startsWith("mac");
     /**
-     * Every state spelled out: FlatLaf would otherwise paint its own focused, hover or toolbar colors over the accent.
-     * Phase G8: a disabled primary button is neutral gray instead of a dimmed (brownish) orange.
+     * Every state spelled out: FlatLaf would otherwise paint its own focused, hover or toolbar colors over the accent. A
+     * disabled primary button is neutral gray instead of a dimmed accent.
      */
-    static final String PRIMARY_STYLE = "background: #FF8A1F; focusedBackground: #FF8A1F; hoverBackground: #FF9D45; pressedBackground: #E5751A; "
-        + "selectedBackground: #E5751A; disabledBackground: $ClassRevive.hoverBackground; foreground: #141416; disabledText: $ClassRevive.mutedForeground; "
-        + "font: $semibold.font; default.background: #FF8A1F; default.focusedBackground: #FF8A1F; default.hoverBackground: #FF9D45; "
-        + "default.pressedBackground: #E5751A; default.foreground: #141416; default.borderWidth: 0; "
-        + "borderWidth: 0; focusWidth: 0; innerFocusWidth: 0; arc: 8";
+    static final String PRIMARY_STYLE = "background: $ClassRevive.accent; focusedBackground: $ClassRevive.accent; hoverBackground: $ClassRevive.accentHover; "
+        + "pressedBackground: $ClassRevive.accentPressed; selectedBackground: $ClassRevive.accentPressed; disabledBackground: $ClassRevive.hoverBackground; "
+        + "foreground: #141416; disabledText: $ClassRevive.mutedForeground; font: $semibold.font; default.background: $ClassRevive.accent; "
+        + "default.focusedBackground: $ClassRevive.accent; default.hoverBackground: $ClassRevive.accentHover; default.pressedBackground: $ClassRevive.accentPressed; "
+        + "default.foreground: #141416; default.borderWidth: 0; borderWidth: 0; focusWidth: 0; innerFocusWidth: 0; arc: 8";
 
     private Ui() {}
 
@@ -629,7 +629,7 @@ final class Ui {
                     if (!main.isEnabled() || !SwingUtilities.isLeftMouseButton(e)) return;
                     pressed = part(e);
                     repaint();
-                    if (pressed == 1) menu.show(SplitButton.this, 0, getHeight() + 2);
+                    if (pressed == 1) { SwingUtilities.updateComponentTreeUI(menu); menu.show(SplitButton.this, 0, getHeight() + 2); }
                 }
                 @Override public void mouseReleased(MouseEvent e) {
                     int was = pressed;
